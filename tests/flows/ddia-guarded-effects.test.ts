@@ -339,6 +339,24 @@ export async function checkin(req: any, res: any) {
   res.status(200).json({ ok: true });
 }
 `,
+  "src/controller/depotSave.ts": `const GEOCODE_BUDGET_MS = 4000;
+async function geocodeOnSave(id: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const budget = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(undefined), GEOCODE_BUDGET_MS);
+  });
+  try {
+    return await Promise.race([geocodeCity(id), budget]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export async function saveDepot(req: any, res: any) {
+  await depotStore.updateDepot(req.params.id, req.body);
+  await geocodeOnSave(req.params.id);
+  res.json({ ok: true });
+}
+`,
   "src/controller/routeSave.ts": `async function geocodeLongSignal(id: string) {
   return await geocodeCity(id, { signal: AbortSignal.timeout(10_000) });
 }
@@ -351,10 +369,14 @@ async function geocodeLongAbort(id: string) {
     clearTimeout(timer);
   }
 }
+async function geocodeSixSecond(id: string) {
+  return await Promise.race([geocodeCity(id), sleep(6000)]);
+}
 export async function saveRoute(req: any, res: any) {
   await routeStore.updateRoute(req.params.id, req.body);
   await geocodeLongSignal(req.params.id);
   await geocodeLongAbort(req.params.id);
+  await geocodeSixSecond(req.params.id);
   res.json({ ok: true });
 }
 `,
@@ -436,7 +458,8 @@ const CASES: ReadonlyArray<readonly [string, string, readonly string[]]> = [
   ["blocking_noncritical_io", "src/controller/chargeEvents.ts", ["captureCharge2: posthog.recordCapture"]],
   ["write_on_poll", "src/controller/visitTouch.ts", ["checkin: visitStore.updateVisit", "checkin: agentStore.updateAgent"]],
   ["write_on_poll", "src/controller/kioskSchema.ts", ["fetchUpdates: kioskStore.updateKiosk"]],
-  ["blocking_noncritical_io", "src/controller/routeSave.ts", ["saveRoute: geocodeLongSignal", "saveRoute: geocodeLongAbort"]],
+  ["blocking_noncritical_io", "src/controller/depotSave.ts", []],
+  ["blocking_noncritical_io", "src/controller/routeSave.ts", ["saveRoute: geocodeLongSignal", "saveRoute: geocodeLongAbort", "saveRoute: geocodeSixSecond"]],
   ["invalidate_before_write", "src/handlers/profileSave.ts", ["saveProfileHandler: cache.del"]],
   ["invalidate_before_write", "src/handlers/orderRefund.ts", ["refundOrderHandler: cache.del"]],
   ["notify_before_commit", "src/handlers/digestQueue.ts", ["queueDigestHandler: bus.publish"]],

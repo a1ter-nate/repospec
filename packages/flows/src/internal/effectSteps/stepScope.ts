@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { classifyVendorPackage } from "@repospec/plugin";
-import { callNameOf, chainRoot, isLatencyBudgetMs, unwrap } from "./ast.ts";
+import { callNameOf, chainRoot, isHelperBudgetMs, unwrap } from "./ast.ts";
 
 const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".js", "/index.ts", "/index.js", ""];
 const SLEEP_FN_RE = /^(?:sleep|delay|wait)$/;
@@ -137,8 +137,8 @@ function hasLatencyBound(body: ts.Node, sf: ts.SourceFile): boolean {
   const underCap = (arg: ts.Expression | undefined): boolean => {
     const e = arg ? unwrap(arg) : undefined;
     if (!e) return false;
-    if (ts.isNumericLiteral(e)) return isLatencyBudgetMs(Number(e.text.replace(/_/g, "")));
-    return ts.isIdentifier(e) && isLatencyBudgetMs(consts.get(e.text) ?? Number.NaN);
+    if (ts.isNumericLiteral(e)) return isHelperBudgetMs(Number(e.text.replace(/_/g, "")));
+    return ts.isIdentifier(e) && isHelperBudgetMs(consts.get(e.text) ?? Number.NaN);
   };
   let race = false;
   let abort = false;

@@ -1,6 +1,7 @@
 import ts from "typescript";
 
 const LATENCY_BUDGET_MAX_MS = 1500;
+const HELPER_BUDGET_MAX_MS = 5000;
 
 export function callNameOf(expr: ts.Expression): string {
   if (ts.isIdentifier(expr)) return expr.text;
@@ -40,4 +41,8 @@ export function chainRoot(expr: ts.Expression): string | undefined {
 
 export function isLatencyBudgetMs(ms: number): boolean {
   return Number.isFinite(ms) && ms > 0 && ms <= LATENCY_BUDGET_MAX_MS;
+}
+
+export function isHelperBudgetMs(ms: number): boolean {
+  return Number.isFinite(ms) && ms > 0 && ms <= HELPER_BUDGET_MAX_MS;
 }
