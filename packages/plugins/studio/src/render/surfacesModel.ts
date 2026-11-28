@@ -328,7 +328,7 @@ export function buildSurfacesModel(
     const hasCi = srcSet.has("ci_config");
     const iacKind = srcSet.has("iac_secret") ? "secret" : srcSet.has("iac_env") ? "env" : null;
     const isBuiltin = isBuiltinEnvName(eb.name);
-    const isDrift = hasCode && !hasExample && !hasCi && !iacKind && !isBuiltin && !srcSet.has("code_provided");
+    const isDrift = hasCode && !hasExample && !hasCi && !iacKind && !isBuiltin;
     const isDeclaredOnly = !hasCode && (hasExample || hasCi || Boolean(iacKind));
     const appUnits = eb.units.filter((u) => u !== repoRootUnit && u !== "iac" && (realAppNodes.size === 0 || realAppNodes.has(u)));
     const services = appUnits.length > 0 ? appUnits.map(shortUnitLabel) : ["repo tooling & CI"];

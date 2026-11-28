@@ -246,7 +246,7 @@ export function analyzeTsFiles(params: {
           }
         }
 
-        collectTsEnvRead({ node, sf, rel, unitName: fm.unitName, isTest: fm.isTest, ast });
+        collectTsEnvRead({ node, sf, rel, unitName: fm.unitName, isTest: fm.isTest, fileSet, ast });
 
         if (ts.isCallExpression(node)) {
           const calleeText = node.expression.getText(sf);

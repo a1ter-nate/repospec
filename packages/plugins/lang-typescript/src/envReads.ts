@@ -1,6 +1,7 @@
 import ts from "typescript";
 import type { AstIndexData, FactEdgeRecord } from "@repospec/plugin";
 import { isSecretEnvName } from "@repospec/plugin";
+import { childProcessEnv, isEnvSupportFile, objectLiteralKeys, resolveObject, type ProvidedEnvKey } from "./childProcessEnv.ts";
 import { githubEnvExportNames } from "./githubEnvExports.ts";
 
 function isEnvObjectExpr(expr: ts.Expression, sf: ts.SourceFile): boolean {
@@ -54,11 +55,7 @@ export function collectTsSymbolImports(params: {
   }
 }
 
-const TEST_SUFFIX = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const VITE_BUILTIN_ENV = new Set(["PROD", "DEV", "MODE", "SSR", "BASE_URL"]);
-const CHILD_PROCESS_CALLS = new Set([
-  "spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork", "execa", "execaSync", "execaNode", "execaCommand",
-]);
 const ASSIGN_OPERATORS = new Set([
   ts.SyntaxKind.EqualsToken,
   ts.SyntaxKind.QuestionQuestionEqualsToken,
@@ -67,6 +64,7 @@ const ASSIGN_OPERATORS = new Set([
 ]);
 
 type EnvAccessRole = "read" | "write" | "delete";
+type EnvSourceKind = "code_read" | "code_provided" | "ci_config";
 
 function envAccessRole(node: ts.Expression): EnvAccessRole {
   const parent = node.parent;
@@ -75,78 +73,13 @@ function envAccessRole(node: ts.Expression): EnvAccessRole {
   return "read";
 }
 
-function propertyNameText(name: ts.PropertyName): string {
-  return ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name) ? name.text : "";
-}
-
-function objectLiteralKeys(obj: ts.ObjectLiteralExpression): Array<{ name: string; pos: ts.Node }> {
-  const keys: Array<{ name: string; pos: ts.Node }> = [];
-  for (const prop of obj.properties) {
-    if (ts.isPropertyAssignment(prop) || ts.isMethodDeclaration(prop)) {
-      const name = propertyNameText(prop.name);
-      if (name) keys.push({ name, pos: prop });
-    } else if (ts.isShorthandPropertyAssignment(prop)) {
-      keys.push({ name: prop.name.text, pos: prop });
-    }
-  }
-  return keys;
-}
-
-function findObjectInitializer(sf: ts.SourceFile, name: string): ts.ObjectLiteralExpression | null {
-  let found: ts.ObjectLiteralExpression | null = null;
-  const visit = (n: ts.Node): void => {
-    if (found) return;
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name && n.initializer && ts.isObjectLiteralExpression(n.initializer)) {
-      found = n.initializer;
-      return;
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(sf);
-  return found;
-}
-
-function resolveObject(expr: ts.Expression, sf: ts.SourceFile): ts.ObjectLiteralExpression | null {
-  if (ts.isObjectLiteralExpression(expr)) return expr;
-  if (ts.isIdentifier(expr)) return findObjectInitializer(sf, expr.text);
-  return null;
-}
-
-function calleeName(call: ts.CallExpression): string {
-  const callee = call.expression;
-  if (ts.isIdentifier(callee)) return callee.text;
-  if (ts.isPropertyAccessExpression(callee)) return callee.name.text;
-  return "";
-}
-
-function childProcessEnvKeys(call: ts.CallExpression, sf: ts.SourceFile): Array<{ name: string; pos: ts.Node }> {
-  if (!CHILD_PROCESS_CALLS.has(calleeName(call)) && call.expression.getText(sf) !== "Bun.spawn" && call.expression.getText(sf) !== "Bun.spawnSync") return [];
-  const keys: Array<{ name: string; pos: ts.Node }> = [];
-  for (const arg of call.arguments) {
-    if (!ts.isObjectLiteralExpression(arg)) continue;
-    for (const prop of arg.properties) {
-      const initializer = ts.isPropertyAssignment(prop) && propertyNameText(prop.name) === "env"
-        ? prop.initializer
-        : ts.isShorthandPropertyAssignment(prop) && prop.name.text === "env"
-          ? prop.name
-          : null;
-      const obj = initializer ? resolveObject(initializer, sf) : null;
-      if (obj) keys.push(...objectLiteralKeys(obj));
-    }
-  }
-  return keys;
-}
-
-function providedEnvKeys(call: ts.CallExpression, sf: ts.SourceFile): Array<{ name: string; pos: ts.Node }> {
+function objectAssignKeys(call: ts.CallExpression, sf: ts.SourceFile): ProvidedEnvKey[] {
   const [target, ...sources] = call.arguments;
-  if (call.expression.getText(sf) === "Object.assign" && target && isEnvObjectExpr(target, sf)) {
-    return sources.flatMap((src) => {
-      const obj = resolveObject(src, sf);
-      return obj ? objectLiteralKeys(obj) : [];
-    });
-  }
-  const exported = githubEnvExportNames(call, sf).map((name) => ({ name, pos: call as ts.Node }));
-  return [...exported, ...childProcessEnvKeys(call, sf)];
+  if (call.expression.getText(sf) !== "Object.assign" || !target || !isEnvObjectExpr(target, sf)) return [];
+  return sources.flatMap((src) => {
+    const obj = resolveObject(src, sf);
+    return obj ? objectLiteralKeys(obj) : [];
+  });
 }
 
 export function collectTsEnvRead(params: {
@@ -155,18 +88,20 @@ export function collectTsEnvRead(params: {
   rel: string;
   unitName: string;
   isTest: boolean;
+  fileSet: ReadonlySet<string>;
   ast: AstIndexData;
 }): void {
-  const { node, sf, rel, unitName, isTest, ast } = params;
+  const { node, sf, rel, unitName, isTest, fileSet, ast } = params;
   if (isTest) return;
+  const isSupport = isEnvSupportFile(rel);
 
-  const pushEnv = (envName: string, pos: number, sourceKind: "code_read" | "code_provided" = "code_read"): void => {
+  const pushEnv = (envName: string, pos: number, sourceKind: EnvSourceKind = "code_read", scope: string = rel): void => {
     if (!/^[A-Z][A-Z0-9_]{2,}$/.test(envName)) return;
     ast.envBindings.push({
       envName,
       sourceKind,
       unit: unitName,
-      file: rel,
+      file: scope,
       line: sf.getLineAndCharacterOfPosition(pos).line + 1,
       isSecret: isSecretEnvName(envName),
     });
@@ -175,13 +110,19 @@ export function collectTsEnvRead(params: {
   const pushAccess = (access: ts.Expression, envObj: ts.Expression, envName: string): void => {
     if (envObj.getText(sf) === "import.meta.env" && VITE_BUILTIN_ENV.has(envName)) return;
     const role = envAccessRole(access);
-    if (role === "delete" || (role === "write" && TEST_SUFFIX.test(rel))) return;
-    pushEnv(envName, access.getStart(sf), role === "write" ? "code_provided" : "code_read");
+    if (role === "read") pushEnv(envName, access.getStart(sf));
+    else if (role === "write" && !isSupport) pushEnv(envName, access.getStart(sf), "code_provided");
   };
 
   if (ts.isCallExpression(node)) {
-    if (TEST_SUFFIX.test(rel)) return;
-    for (const key of providedEnvKeys(node, sf)) pushEnv(key.name, key.pos.getStart(sf), "code_provided");
+    if (isSupport) return;
+    const pos = node.getStart(sf);
+    for (const name of githubEnvExportNames(node, sf)) pushEnv(name, pos, "ci_config");
+    for (const key of objectAssignKeys(node, sf)) pushEnv(key.name, key.pos.getStart(sf), "code_provided");
+    const child = childProcessEnv(node, sf, rel, fileSet);
+    for (const key of child.keys) {
+      for (const scope of child.scopes) pushEnv(key.name, key.pos.getStart(sf), "code_provided", scope);
+    }
     return;
   }
 

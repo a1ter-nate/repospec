@@ -60,9 +60,15 @@ function turboEnvNames(doc: Mapping): string[] {
   return names;
 }
 
+function isKeyLine(line: string, name: string): boolean {
+  const key = line.trimStart().replace(/^-\s+/, "").replace(/^["']/, "");
+  if (!key.startsWith(name)) return false;
+  return /^["']?\s*:/.test(key.slice(name.length));
+}
+
 function lineOfKey(text: string, name: string): number {
   const lines = text.split("\n");
-  const idx = lines.findIndex((l) => l.includes(name));
+  const idx = lines.findIndex((l) => isKeyLine(l, name));
   return idx >= 0 ? idx + 1 : 1;
 }
 

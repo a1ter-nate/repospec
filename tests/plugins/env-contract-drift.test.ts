@@ -59,13 +59,48 @@ process.env.ACME_DEFAULTED ??= "on";
 Object.assign(process.env, { ACME_ASSIGNED: "1" });
 delete process.env.ACME_DELETED;
 process.env.ACME_COPY_TARGET = process.env.ACME_COPY_SOURCE ?? "";
+process.env.ACME_WRITTEN_ELSEWHERE = "1";
+export const readBack = [process.env.ACME_WRITTEN, process.env.ACME_WRITTEN_B, process.env.ACME_DEFAULTED, process.env.ACME_ASSIGNED];
 `;
 
-const WRITER_READER = `export const written = [process.env.ACME_WRITTEN, process.env.ACME_WRITTEN_B, process.env.ACME_DEFAULTED, process.env.ACME_ASSIGNED];
+const WRITER_READER = `export const written = process.env.ACME_WRITTEN_ELSEWHERE;
+`;
+
+const SETUP_FILE = `process.env.ACME_BILLING_SECRET = "dummy";
+process.env.ACME_SETUP_ONLY = "1";
+`;
+
+const BILLING = `export const billingKey = process.env.ACME_BILLING_SECRET;
+export const proxy = process.env.HTTPS_PROXY;
+`;
+
+const E2E_RUNNER = `import { spawn } from "node:child_process";
+spawn("npx", ["playwright", "test"], { env: { ...process.env, ACME_WEBHOOK_SECRET: "whsec", ACME_E2E_PORT: "4000" } });
+`;
+
+const E2E_SERVER = `export const port = process.env.ACME_E2E_PORT;
+`;
+
+const WEBHOOK = `export const webhookSecret = process.env.ACME_WEBHOOK_SECRET;
+`;
+
+const CHILD_SIBLING = `console.log(process.env.ACME_CHILD_SCOPED);
+`;
+
+const KEY_LINES_WORKFLOW = `name: keys
+on: [push]
+env:
+  ACME_MY_API_KEY: a
+  API_KEY: b
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
 `;
 
 const PARENT = `import { execFileSync, spawn } from "node:child_process";
-spawn("node", ["child.mjs"], { env: { ...process.env, ACME_CHILD_TOKEN: "x", "ACME_CHILD_QUOTED": "y" } });
+spawn("node", ["child.mjs"], { env: { ...process.env, ACME_CHILD_TOKEN: "x", "ACME_CHILD_QUOTED": "y", ACME_CHILD_SCOPED: "s" } });
 const childEnv = { ...process.env, ACME_CHILD_VIA_VAR: "z" };
 execFileSync("node", ["child.mjs"], { env: childEnv, stdio: "inherit" });
 `;
@@ -111,6 +146,7 @@ const TURBO_READER = `export const turbo = [process.env.ACME_NESTED_TURBO, proce
 describe("sql:env-contract-drift declarations from CI, child-process env, writes, and platform runtimes", () => {
   let tmp = "";
   let flagged = new Set<string>();
+  let apiKeyLine = 0;
 
   beforeAll(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "repospec-env-drift-"));
@@ -129,6 +165,13 @@ describe("sql:env-contract-drift declarations from CI, child-process env, writes
     writeFile(tmp, "src/turboReads.ts", TURBO_READER);
     writeFile(tmp, "scripts/ci/export.mjs", EXPORTER);
     writeFile(tmp, "scripts/ci/probe.mjs", EXPORT_READER);
+    writeFile(tmp, "vitest.setup.ts", SETUP_FILE);
+    writeFile(tmp, "src/billing.ts", BILLING);
+    writeFile(tmp, "tools/browser/run.ts", E2E_RUNNER);
+    writeFile(tmp, "tools/browser/server/start.ts", E2E_SERVER);
+    writeFile(tmp, "src/webhook.ts", WEBHOOK);
+    writeFile(tmp, "scripts/other.mjs", CHILD_SIBLING);
+    writeFile(tmp, ".github/workflows/keys.yml", KEY_LINES_WORKFLOW);
     writeFile(tmp, "scripts/tool.mjs", "console.log(process.env.ACME_TOOL_BIN);\n");
     writeFile(
       tmp,
@@ -154,6 +197,10 @@ describe("sql:env-contract-drift declarations from CI, child-process env, writes
         .query("SELECT subject FROM invariant_evidence WHERE rule_id = 'sql:env-contract-drift'")
         .all() as Array<{ subject: string }>;
       flagged = new Set(rows.map((r) => r.subject));
+      const keyRow = db
+        .query("SELECT line FROM env_bindings WHERE env_name = 'API_KEY' AND file = '.github/workflows/keys.yml'")
+        .get() as { line: number } | null;
+      apiKeyLine = keyRow?.line ?? 0;
     } finally {
       db.close();
     }
@@ -197,6 +244,26 @@ describe("sql:env-contract-drift declarations from CI, child-process env, writes
     for (const name of ["ACME_NESTED_TURBO", "ACME_TASK_PASS", "ACME_GLOBAL_PASS", "ACME_ROOT_TASK_PASS"]) {
       expect(flagged.has(name)).toBe(false);
     }
+  });
+
+  test("process.env writes in setup files and other files do not declare a production read", () => {
+    for (const name of ["ACME_BILLING_SECRET", "ACME_WRITTEN_ELSEWHERE"]) {
+      expect(flagged.has(name)).toBe(true);
+    }
+  });
+
+  test("child-process env covers only the resolved child script, or the spawning directory subtree", () => {
+    expect(flagged.has("ACME_CHILD_SCOPED")).toBe(true);
+    expect(flagged.has("ACME_WEBHOOK_SECRET")).toBe(true);
+    expect(flagged.has("ACME_E2E_PORT")).toBe(false);
+  });
+
+  test("operator-set proxy variables are still reported", () => {
+    expect(flagged.has("HTTPS_PROXY")).toBe(true);
+  });
+
+  test("CI declaration lines match the whole key, not a longer key that contains it", () => {
+    expect(apiKeyLine).toBe(5);
   });
 
   test("undeclared reads still fire", () => {
