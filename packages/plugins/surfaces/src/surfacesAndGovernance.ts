@@ -8,6 +8,7 @@ import type {
   RepoContext,
 } from "@repospec/plugin";
 import { createEmptyAst, isSecretEnvName, resolveUnitForFile } from "@repospec/plugin";
+import { collectCiEnvBindings, isCiEnvDeclarationFile } from "./ciEnvDeclarations.ts";
 
 function readTextSafe(absPath: string): string | null {
   try {
@@ -180,40 +181,11 @@ export const surfacesAndGovernanceExtractor: ExtractorPlugin = {
         }
       }
 
-      if (rel === "turbo.json") {
+      if (isCiEnvDeclarationFile(rel)) {
         const text = readTextSafe(path.join(ctx.rootDir, rel));
         if (text) {
-          try {
-            const parsed = JSON.parse(text) as { globalEnv?: string[]; tasks?: Record<string, { env?: string[] }> };
-            for (const envName of parsed.globalEnv ?? []) {
-              if (/^[A-Z][A-Z0-9_]{2,}$/.test(envName)) {
-                ast.envBindings.push({
-                  envName,
-                  sourceKind: "ci_config",
-                  unit: ctx.repoName,
-                  file: rel,
-                  line: 1,
-                  isSecret: isSecretEnvName(envName),
-                });
-              }
-            }
-            for (const task of Object.values(parsed.tasks ?? {})) {
-              for (const envName of task.env ?? []) {
-                if (/^[A-Z][A-Z0-9_]{2,}$/.test(envName)) {
-                  ast.envBindings.push({
-                    envName,
-                    sourceKind: "ci_config",
-                    unit: ctx.repoName,
-                    file: rel,
-                    line: 1,
-                    isSecret: isSecretEnvName(envName),
-                  });
-                }
-              }
-            }
-          } catch {
-            continue;
-          }
+          const unitName = resolveUnitForFile(rel, ctx.units)?.name ?? ctx.repoName;
+          collectCiEnvBindings({ rel, text, unit: unitName, ast });
         }
       }
 

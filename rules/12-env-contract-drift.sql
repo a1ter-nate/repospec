@@ -7,20 +7,32 @@
 -- @fix: Add the variable name (with a safe placeholder, never real secrets) to .env.example or bind it explicitly in your IaC/CI configuration.
 -- @benefit: Makes local setup and new environment deployments work on the first try without tribal knowledge.
 -- @source: The Twelve-Factor App — III. Config | https://12factor.net/config
--- @applicability: SELECT CASE WHEN (SELECT COUNT(*) FROM env_bindings WHERE source_kind = 'code_read') = 0 THEN 'No runtime environment variable reads indexed' WHEN (SELECT COUNT(*) FROM env_bindings WHERE source_kind != 'code_read') = 0 THEN 'No .env.example or IaC env declarations indexed' ELSE NULL END
+-- @applicability: SELECT CASE WHEN (SELECT COUNT(*) FROM env_bindings WHERE source_kind = 'code_read') = 0 THEN 'No runtime environment variable reads indexed' WHEN (SELECT COUNT(*) FROM env_bindings WHERE source_kind NOT IN ('code_read', 'code_provided')) = 0 THEN 'No .env.example or IaC env declarations indexed' ELSE NULL END
 WITH declared AS (
-  SELECT DISTINCT env_name FROM env_bindings WHERE source_kind != 'code_read'
+  SELECT DISTINCT env_name FROM env_bindings WHERE source_kind NOT IN ('code_read', 'code_provided')
+),
+provided AS (
+  SELECT env_name, file AS scope, line FROM env_bindings WHERE source_kind = 'code_provided'
 ),
 reads AS (
   SELECT env_name, MIN(file) AS sample_file, MIN(line) AS sample_line, GROUP_CONCAT(DISTINCT unit) AS units
-  FROM env_bindings
+  FROM env_bindings rd
   WHERE source_kind = 'code_read'
+    AND NOT EXISTS (
+      SELECT 1 FROM provided p
+      WHERE p.env_name = rd.env_name
+        AND p.scope = rd.file
+        AND p.line < rd.line
+    )
     AND env_name NOT IN (
       'NODE_ENV', 'CI', 'PORT', 'HOST', 'HOME', 'PATH', 'PWD', 'TERM', 'USER', 'DEBUG', 'TZ',
       'RUST_LOG', 'RUST_BACKTRACE', 'OUT_DIR', 'TARGET', 'PROFILE', 'OPT_LEVEL', 'NUM_JOBS',
       'RUSTC', 'RUSTDOC', 'MANIFEST_DIR', 'K_SERVICE', 'K_REVISION', 'K_CONFIGURATION',
       'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'TMPDIR', 'TEMP', 'TMP',
-      'HOSTNAME', 'SHELL', 'LANG', 'LC_ALL', 'NO_COLOR', 'FORCE_COLOR', 'COLORTERM'
+      'HOSTNAME', 'SHELL', 'LANG', 'LC_ALL', 'NO_COLOR', 'FORCE_COLOR', 'COLORTERM',
+      'NO_PROXY', 'VITEST', 'NODE_TEST_CONTEXT', 'JEST_WORKER_ID',
+      'FIREBASE_CONFIG', 'GCLOUD_PROJECT', 'FUNCTION_TARGET', 'PUBSUB_EMULATOR_HOST',
+      'FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST', 'GOOGLE_APPLICATION_CREDENTIALS'
     )
     AND env_name NOT LIKE 'CARGO_%'
     AND env_name NOT LIKE 'GITHUB_%'

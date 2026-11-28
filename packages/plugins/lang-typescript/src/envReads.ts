@@ -1,6 +1,9 @@
 import ts from "typescript";
 import type { AstIndexData, FactEdgeRecord } from "@repospec/plugin";
 import { isSecretEnvName } from "@repospec/plugin";
+import { childProcessEnv, isEnvSupportFile, objectLiteralKeys, resolveObject, type ProvidedEnvKey } from "./childProcessEnv.ts";
+import { unconditionalWriteEndLine } from "./envWrites.ts";
+import { githubEnvExportNames } from "./githubEnvExports.ts";
 
 function isEnvObjectExpr(expr: ts.Expression, sf: ts.SourceFile): boolean {
   const t = expr.getText(sf);
@@ -53,31 +56,95 @@ export function collectTsSymbolImports(params: {
   }
 }
 
+const VITE_BUILTIN_ENV = new Set(["PROD", "DEV", "MODE", "SSR", "BASE_URL"]);
+
+type EnvAccessRole = "read" | "write" | "delete";
+type EnvSourceKind = "code_read" | "code_provided" | "ci_config";
+
+function envAccessRole(node: ts.Expression): EnvAccessRole {
+  const parent = node.parent;
+  if (ts.isDeleteExpression(parent)) return "delete";
+  if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) return "write";
+  return "read";
+}
+
+function objectAssignKeys(call: ts.CallExpression, sf: ts.SourceFile): ProvidedEnvKey[] {
+  const [target, ...sources] = call.arguments;
+  if (call.expression.getText(sf) !== "Object.assign" || !target || !isEnvObjectExpr(target, sf)) return [];
+  return sources.flatMap((src) => {
+    const obj = resolveObject(src, sf);
+    return obj ? objectLiteralKeys(obj) : [];
+  });
+}
+
+interface PushOptions {
+  sourceKind?: EnvSourceKind;
+  scope?: string;
+  line?: number;
+}
+
+type PushEnv = (envName: string, pos: number, opts?: PushOptions) => void;
+
+function collectProvidedFromCall(
+  call: ts.CallExpression,
+  ctx: { sf: ts.SourceFile; rel: string; fileSet: ReadonlySet<string> },
+  pushEnv: PushEnv,
+): void {
+  const { sf, rel, fileSet } = ctx;
+  for (const name of githubEnvExportNames(call, sf)) pushEnv(name, call.getStart(sf), { sourceKind: "ci_config" });
+  const assignLine = unconditionalWriteEndLine(call, sf);
+  if (assignLine !== null) {
+    for (const key of objectAssignKeys(call, sf)) pushEnv(key.name, key.pos.getStart(sf), { sourceKind: "code_provided", line: assignLine });
+  }
+  const child = childProcessEnv(call, sf, rel, fileSet);
+  for (const key of child.keys) {
+    const pos = key.pos.getStart(sf);
+    for (const childFile of child.childFiles) pushEnv(key.name, pos, { sourceKind: "code_provided", scope: childFile, line: 0 });
+  }
+}
+
 export function collectTsEnvRead(params: {
   node: ts.Node;
   sf: ts.SourceFile;
   rel: string;
   unitName: string;
   isTest: boolean;
+  fileSet: ReadonlySet<string>;
   ast: AstIndexData;
 }): void {
-  const { node, sf, rel, unitName, isTest, ast } = params;
+  const { node, sf, rel, unitName, isTest, fileSet, ast } = params;
   if (isTest) return;
+  const isSupport = isEnvSupportFile(rel);
 
-  const pushEnv = (envName: string, pos: number): void => {
+  const pushEnv: PushEnv = (envName, pos, opts = {}) => {
     if (!/^[A-Z][A-Z0-9_]{2,}$/.test(envName)) return;
     ast.envBindings.push({
       envName,
-      sourceKind: "code_read",
+      sourceKind: opts.sourceKind ?? "code_read",
       unit: unitName,
-      file: rel,
-      line: sf.getLineAndCharacterOfPosition(pos).line + 1,
+      file: opts.scope ?? rel,
+      line: opts.line ?? sf.getLineAndCharacterOfPosition(pos).line + 1,
       isSecret: isSecretEnvName(envName),
     });
   };
 
+  const pushAccess = (access: ts.Expression, envObj: ts.Expression, envName: string): void => {
+    if (envObj.getText(sf) === "import.meta.env" && VITE_BUILTIN_ENV.has(envName)) return;
+    const role = envAccessRole(access);
+    if (role === "read") pushEnv(envName, access.getStart(sf));
+    else if (role === "write" && !isSupport) {
+      const line = unconditionalWriteEndLine(access, sf);
+      if (line !== null) pushEnv(envName, access.getStart(sf), { sourceKind: "code_provided", line });
+    }
+  };
+
+  if (ts.isCallExpression(node)) {
+    if (!isSupport) collectProvidedFromCall(node, { sf, rel, fileSet }, pushEnv);
+    return;
+  }
+
   if (ts.isPropertyAccessExpression(node) && isEnvObjectExpr(node.expression, sf)) {
-    pushEnv(node.name.text, node.getStart(sf));
+    pushAccess(node, node.expression, node.name.text);
     return;
   }
 
@@ -87,10 +154,9 @@ export function collectTsEnvRead(params: {
     node.argumentExpression &&
     (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression))
   ) {
-    pushEnv(node.argumentExpression.text, node.getStart(sf));
+    pushAccess(node, node.expression, node.argumentExpression.text);
     return;
   }
-
   if (
     ts.isVariableDeclaration(node) &&
     ts.isObjectBindingPattern(node.name) &&
