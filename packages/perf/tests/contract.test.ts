@@ -173,6 +173,11 @@ export function fibSlow(n: number): number {
 `,
       );
 
+      fs.writeFileSync(
+        path.join(tmp, "src/access.ts"),
+        "export function speakersFor(talks, locales) { const out = []; for (const t of talks) if (locales.indexOf(t.locale) >= 0) out.push(t); return out; }\n",
+      );
+
       const hostOn = await PluginHost.create({ includeBuiltins: true });
       const scanOn = await hostOn.scan(tmp, { dbPath: path.join(tmp, "on.sqlite") });
       const htmlOn = hostOn.renderStudio(scanOn);
@@ -183,6 +188,10 @@ export function fibSlow(n: number): number {
       expect(scanOn.spec.extensions.facts.some((f) => f.kind === "complexity_profile")).toBe(true);
       expect(scanOn.spec.invariants.some((i) => i.id === "perf:quadratic-hotspots" && i.status === "warn")).toBe(true);
       expect(scanOn.spec.invariants.some((i) => i.id === "perf:exponential-recursion" && i.status === "warn")).toBe(true);
+      const low = scanOn.spec.invariants.find((i) => i.id === "perf:quadratic-hotspots-low");
+      expect(low?.severity).toBe("info");
+      expect(low?.evidence.some((e) => e.file === "src/access.ts")).toBe(true);
+      expect(scanOn.spec.invariants.find((i) => i.id === "perf:quadratic-hotspots")?.evidence.some((e) => e.file === "src/access.ts")).toBe(false);
       expect(htmlOn).toContain("Performance &amp; Complexity Advisor");
       expect(checkOn.customGates.some((g) => g.id === "repospec.perf.quadratic-watch" && !g.passed)).toBe(true);
 

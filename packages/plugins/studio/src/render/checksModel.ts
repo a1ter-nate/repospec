@@ -157,6 +157,7 @@ const SHORT_CHECK_META: ReadonlyArray<{
   { match: "passthrough-wrapper", title: "Empty pass-through wrapper", icon: "plug" },
   { match: "projection-authority-leak", title: "View formatter mutates data", icon: "db" },
   { match: "paved-path-and-retiring", title: "Duplicate libs or retired code", icon: "plug" },
+  { match: "quadratic-hotspots-low", title: "Nested loops over small lists", icon: "clock" },
   { match: "quadratic-hotspots", title: "Slow nested loop work", icon: "clock" },
   { match: "exponential-recursion", title: "Runaway recursive branching", icon: "bolt" },
 ];

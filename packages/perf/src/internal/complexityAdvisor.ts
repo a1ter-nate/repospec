@@ -1,5 +1,6 @@
 import ts from "typescript";
 import { analyzePolyglotSource, detectPolyglotLanguage } from "./polyglotPerfScanner.ts";
+import { hasMemoTable, hasOverlappingRecursion, parameterNames } from "./recursionShape.ts";
 import type { BigOClass, ComplexityProfile } from "./types.ts";
 
 const LINEAR_METHODS = new Set(["includes", "indexOf", "lastIndexOf", "find", "findIndex", "some"]);
@@ -39,11 +40,14 @@ interface FunctionCandidate {
   readonly name: string;
   readonly line: number;
   readonly body: ts.Node;
+  readonly fn: ts.SignatureDeclaration;
 }
 
 interface ScanCounters {
   loopDepthMax: number;
   selfCallCount: number;
+  readonly selfCalls: ts.CallExpression[];
+  overlappingRecursion: boolean;
   hasMemoRef: boolean;
   hasHalvingLoop: boolean;
   hasSortCall: boolean;
@@ -62,11 +66,16 @@ function collectFunctionCandidates(sf: ts.SourceFile): FunctionCandidate[] {
     const node = stack.pop();
     if (!node) break;
     if (ts.isFunctionDeclaration(node) && node.name && node.body) {
-      candidates.push({ name: node.name.text, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, body: node.body });
+      candidates.push({ name: node.name.text, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, body: node.body, fn: node });
     } else if (ts.isMethodDeclaration(node) && ts.isIdentifier(node.name) && node.body) {
-      candidates.push({ name: node.name.text, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, body: node.body });
+      candidates.push({ name: node.name.text, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, body: node.body, fn: node });
     } else if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)) {
-      candidates.push({ name: node.parent.name.text, line: sf.getLineAndCharacterOfPosition(node.parent.getStart(sf)).line + 1, body: node.body });
+      candidates.push({ name: node.parent.name.text, line: sf.getLineAndCharacterOfPosition(node.parent.getStart(sf)).line + 1, body: node.body, fn: node });
+    } else if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && ts.isCallExpression(node.parent) && node.parent.arguments[0] === node) {
+      const decl = node.parent.parent;
+      if (ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name)) {
+        candidates.push({ name: decl.name.text, line: sf.getLineAndCharacterOfPosition(decl.getStart(sf)).line + 1, body: node.body, fn: node });
+      }
     }
     const children: ts.Node[] = [];
     ts.forEachChild(node, (c) => {
@@ -89,11 +98,11 @@ function classifyComplexity(metrics: ScanCounters): {
   if (metrics.loopDepthMax < 0) throw new Error("loopDepthMax must be non-negative");
   const effectiveDepth = metrics.loopDepthMax + (metrics.hasLinearLookupInLoop ? 1 : 0);
   let timeComplexity: BigOClass = "O(1)";
-  if (metrics.selfCallCount >= 2 && !metrics.hasMemoRef) timeComplexity = "O(2^n)";
+  if (metrics.overlappingRecursion && !metrics.hasMemoRef) timeComplexity = "O(2^n)";
   else if (metrics.hasSortCall) timeComplexity = effectiveDepth >= 1 ? "O(n^2 log n)" : "O(n log n)";
   else if (effectiveDepth >= 3) timeComplexity = metrics.hasHalvingLoop ? "O(n^2 log n)" : "O(n^3)";
   else if (effectiveDepth === 2) timeComplexity = metrics.hasHalvingLoop ? "O(n log n)" : "O(n^2)";
-  else if (effectiveDepth === 1 || metrics.selfCallCount === 1) timeComplexity = metrics.hasHalvingLoop ? "O(log n)" : "O(n)";
+  else if (effectiveDepth === 1 || metrics.selfCallCount >= 1) timeComplexity = metrics.hasHalvingLoop ? "O(log n)" : "O(n)";
 
   let spaceComplexity: BigOClass = "O(1)";
   if (metrics.allocDepthMax >= 2) spaceComplexity = "O(n^2)";
@@ -120,7 +129,6 @@ function updateCountersForNode(node: ts.Node, depth: number, fnName: string, cou
   if (depth < 0) throw new Error("depth must be non-negative");
   if (depth > counters.loopDepthMax) counters.loopDepthMax = depth;
   if (depth >= 1 && isLogarithmicLoopStep(node)) counters.hasHalvingLoop = true;
-  if (ts.isIdentifier(node) && /memo|cache|dp/i.test(node.text)) counters.hasMemoRef = true;
   if (ts.isNewExpression(node)) {
     const ctor = node.expression.getText();
     if (ctor === "Map" || ctor === "Set" || ctor === "Array" || ctor.endsWith("Array")) {
@@ -135,11 +143,15 @@ function updateCountersForNode(node: ts.Node, depth: number, fnName: string, cou
   if (!ts.isCallExpression(node)) return false;
   if (ts.isIdentifier(node.expression) && node.expression.text === fnName) {
     counters.selfCallCount += 1;
+    counters.selfCalls.push(node);
     return false;
   }
   if (!ts.isPropertyAccessExpression(node.expression)) return false;
   const m = node.expression.name.text;
-  if (m === fnName && node.expression.expression.kind === ts.SyntaxKind.ThisKeyword) counters.selfCallCount += 1;
+  if (m === fnName && node.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
+    counters.selfCallCount += 1;
+    counters.selfCalls.push(node);
+  }
   if (m === "sort") counters.hasSortCall = true;
   if (depth >= 1 && LINEAR_METHODS.has(m)) counters.hasLinearLookupInLoop = true;
   if (ALLOC_METHODS.has(m) || m === "push") {
@@ -154,6 +166,8 @@ function analyzeSingleFunction(candidate: FunctionCandidate, filePath: string): 
   const counters: ScanCounters = {
     loopDepthMax: 0,
     selfCallCount: 0,
+    selfCalls: [],
+    overlappingRecursion: false,
     hasMemoRef: false,
     hasHalvingLoop: false,
     hasSortCall: false,
@@ -184,6 +198,8 @@ function analyzeSingleFunction(candidate: FunctionCandidate, filePath: string): 
     }
   }
 
+  counters.overlappingRecursion = hasOverlappingRecursion(counters.selfCalls, parameterNames(candidate.fn), candidate.body);
+  counters.hasMemoRef = counters.overlappingRecursion && hasMemoTable(candidate.fn, candidate.body, parameterNames(candidate.fn));
   const classified = classifyComplexity(counters);
   return {
     file: filePath,
@@ -193,7 +209,7 @@ function analyzeSingleFunction(candidate: FunctionCandidate, filePath: string): 
     spaceComplexity: classified.spaceComplexity,
     loopDepthMax: counters.loopDepthMax,
     hasSelfRecursion: counters.selfCallCount >= 1,
-    hasBranchingRecursion: counters.selfCallCount >= 2 && !counters.hasMemoRef,
+    hasBranchingRecursion: counters.overlappingRecursion && !counters.hasMemoRef,
     hasSortCall: counters.hasSortCall,
     hasLinearLookupInLoop: counters.hasLinearLookupInLoop,
     recommendation: classified.recommendation,

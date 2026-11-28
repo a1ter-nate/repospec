@@ -1,5 +1,6 @@
 import ts from "typescript";
 import { analyzePolyglotSource, detectPolyglotLanguage } from "./polyglotPerfScanner.ts";
+import { rankLookupSite, rankStructuralSite } from "./hotspotRank.ts";
 import type { PerfAntiPatternFinding } from "./types.ts";
 
 const LINEAR_LOOKUP_METHODS = new Set(["includes", "indexOf", "lastIndexOf", "find", "findIndex", "some"]);
@@ -81,10 +82,11 @@ function inspectLoopCall(
   const line = lineOfNode(ctx.sf, call);
   const methodName = prop.name.text;
   const recvText = prop.expression.getText(ctx.sf);
-  if (LINEAR_LOOKUP_METHODS.has(methodName) && !recvText.startsWith("Set") && !recvText.startsWith("Map") && !isLikelyStringLookup(methodName, call, recvText)) {
+  const lookupRank = LINEAR_LOOKUP_METHODS.has(methodName) && !recvText.startsWith("Set") && !recvText.startsWith("Map") && !isLikelyStringLookup(methodName, call, recvText) ? rankLookupSite(ctx.file, call, prop.expression) : null;
+  if (lookupRank) {
     ctx.findings.push({
       patternId: "linear-lookup-in-loop",
-      severity: "high",
+      ...lookupRank,
       file: ctx.file,
       line,
       symbol: frame.symbolName,
@@ -95,10 +97,11 @@ function inspectLoopCall(
       helperRef: "@repospec/perf/algorithms#hashJoin",
     });
   }
-  if (methodName === "shift" || methodName === "unshift") {
+  const shiftRank = methodName === "shift" || methodName === "unshift" ? rankStructuralSite(ctx.file, call, prop.expression) : null;
+  if (shiftRank) {
     ctx.findings.push({
       patternId: "array-shift-unshift-in-loop",
-      severity: "high",
+      ...shiftRank,
       file: ctx.file,
       line,
       symbol: frame.symbolName,
@@ -185,15 +188,16 @@ function inspectBinaryNode(ctx: InspectContext, frame: WalkFrame, node: ts.Binar
       helperRef: "array-join-buffer",
     });
   }
-  if (
+  const isJoin =
     frame.loopDepth >= 2 &&
     (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken || node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken) &&
     ts.isPropertyAccessExpression(node.left) &&
-    ts.isPropertyAccessExpression(node.right)
-  ) {
+    ts.isPropertyAccessExpression(node.right);
+  const joinRank = isJoin ? rankLookupSite(ctx.file, node, null) : null;
+  if (joinRank) {
     ctx.findings.push({
       patternId: "nested-loop-join",
-      severity: "high",
+      ...joinRank,
       file: ctx.file,
       line,
       symbol: frame.symbolName,
@@ -229,10 +233,11 @@ function inspectMiscNode(ctx: InspectContext, frame: WalkFrame): void {
       });
     }
   }
-  if (frame.inReduceCallback && (ts.isSpreadElement(node) || ts.isSpreadAssignment(node))) {
+  const spreadRank = frame.inReduceCallback && (ts.isSpreadElement(node) || ts.isSpreadAssignment(node)) ? rankStructuralSite(ctx.file, node, null) : null;
+  if (spreadRank) {
     ctx.findings.push({
       patternId: "spread-accumulator-in-reduce",
-      severity: "high",
+      ...spreadRank,
       file: ctx.file,
       line,
       symbol: frame.symbolName,
