@@ -28,6 +28,7 @@ const MAX_ALIAS_HOPS = 4;
 const MAX_DEPTH = 12;
 const UNRANKED: Origin = { origin: "unranked", viaElement: false };
 const LITERAL: Origin = { origin: "literal", viaElement: false };
+const TYPED: Origin = { origin: "typed", viaElement: false };
 
 type Declared =
   | { readonly kind: "param"; readonly type: ts.TypeNode | undefined; readonly fn: ts.SignatureDeclaration }
@@ -204,32 +205,52 @@ function isConstantElement(e: ts.Expression): boolean {
   );
 }
 
-function targetsName(expr: ts.Expression, name: string): boolean {
+const mutatedByScope = new WeakMap<ts.Node, ReadonlySet<string>>();
+
+function targetName(expr: ts.Expression): string | null {
   const e = unwrap(expr);
-  if (ts.isIdentifier(e)) return e.text === name;
-  if (!ts.isPropertyAccessExpression(e) && !ts.isElementAccessExpression(e)) return false;
+  if (ts.isIdentifier(e)) return e.text;
+  if (!ts.isPropertyAccessExpression(e) && !ts.isElementAccessExpression(e)) return null;
   const base = unwrap(e.expression);
-  return ts.isIdentifier(base) && base.text === name;
+  return ts.isIdentifier(base) ? base.text : null;
+}
+
+function mutatedNames(scope: ts.Node): ReadonlySet<string> {
+  const cached = mutatedByScope.get(scope);
+  if (cached) return cached;
+  const names = new Set<string>();
+  const add = (name: string | null): void => {
+    if (name !== null) names.add(name);
+  };
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && MUTATING_METHODS.has(n.expression.name.text)) add(targetName(n.expression.expression));
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) add(targetName(n.left));
+    if (ts.isCallExpression(n) && !READ_ONLY_CALLS.has(calleeName(n))) for (const a of n.arguments) if (ts.isIdentifier(unwrap(a))) add(targetName(a));
+    ts.forEachChild(n, visit);
+  };
+  visit(scope);
+  mutatedByScope.set(scope, names);
+  return names;
 }
 
 function isMutated(decl: ts.Node, name: string): boolean {
   let scope: ts.Node = decl;
   while (scope.parent && !ts.isBlock(scope) && !ts.isSourceFile(scope)) scope = scope.parent;
-  let found = false;
-  const visit = (n: ts.Node): void => {
-    if (found) return;
-    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && MUTATING_METHODS.has(n.expression.name.text) && targetsName(n.expression.expression, name)) found = true;
-    else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && targetsName(n.left, name)) found = true;
-    else if (ts.isCallExpression(n) && !READ_ONLY_CALLS.has(calleeName(n)) && n.arguments.some((a) => targetsName(a, name) && ts.isIdentifier(unwrap(a)))) found = true;
-    else ts.forEachChild(n, visit);
-  };
-  visit(scope);
-  return found;
+  return mutatedNames(scope).has(name);
 }
 
 function originOfVar(decl: ts.VariableDeclaration, name: string, plural: boolean, depth: number): Origin {
   const init = decl.initializer;
-  if (!init) return UNRANKED;
+  const typed = isArrayType(decl.type);
+  if (!init) return typed ? TYPED : UNRANKED;
+  if (typed) {
+    const inferred = originOfInit(decl, init, name, plural, depth);
+    return inferred.origin === "literal" ? inferred : strongest(inferred, TYPED);
+  }
+  return originOfInit(decl, init, name, plural, depth);
+}
+
+function originOfInit(decl: ts.VariableDeclaration, init: ts.Expression, name: string, plural: boolean, depth: number): Origin {
   const e = unwrap(init);
   const seeded = ts.isArrayLiteralExpression(e) || ts.isObjectLiteralExpression(e);
   if (seeded && isMutated(decl, name)) return ts.isArrayLiteralExpression(e) ? { origin: "input", viaElement: false } : UNRANKED;
@@ -255,7 +276,7 @@ function originOfIdentifier(id: ts.Identifier, plural: boolean, depth: number, c
       return unresolved;
     case "import":
       if (chained || declared.namespace) return unresolved;
-      return CONSTANT_NAME_RE.test(id.text) && !isMutated(id.getSourceFile(), id.text) ? LITERAL : unresolved;
+      return CONSTANT_NAME_RE.test(id.text) && !isMutated(id.getSourceFile(), id.text) ? UNRANKED : unresolved;
     case "loop":
       return declared.iterated ? asElement(originOf(declared.iterated, false, depth + 1)) : UNRANKED;
     case "param": {
@@ -297,7 +318,7 @@ function originOfCall(call: ts.CallExpression, plural: boolean, depth: number): 
       return arg && !ts.isObjectLiteralExpression(unwrap(arg)) ? originOf(arg, plural, depth + 1) : UNRANKED;
     }
     if (PASS_THROUGH_METHODS.has(callee.name.text)) return originOf(recv, plural, depth + 1);
-    if (ELEMENT_RETURNING_METHODS.has(callee.name.text)) return asElement(originOf(recv, false, depth + 1));
+    if (ELEMENT_RETURNING_METHODS.has(callee.name.text)) return plural ? originOf(recv, false, depth + 1) : asElement(originOf(recv, false, depth + 1));
   }
   const name = calleeName(call);
   if (IO_CALLS.has(name) || LIST_CALL_RE.test(name)) return { origin: "io", viaElement: false };
@@ -323,7 +344,10 @@ function originOf(expr: ts.Expression, plural: boolean, depth: number): Origin {
   if (ts.isCallExpression(e)) return originOfCall(e, plural, depth);
   if (ts.isConditionalExpression(e)) return strongest(originOf(e.whenTrue, plural, depth + 1), originOf(e.whenFalse, plural, depth + 1));
   if (ts.isBinaryExpression(e)) return strongest(originOf(e.left, plural, depth + 1), originOf(e.right, plural, depth + 1));
-  if (ts.isPropertyAccessExpression(e) && e.expression.kind === ts.SyntaxKind.ThisKeyword) return plural || PLURAL_RE.test(e.name.text) ? { origin: "input", viaElement: false } : UNRANKED;
+  if (ts.isPropertyAccessExpression(e) && e.expression.kind === ts.SyntaxKind.ThisKeyword) {
+    if (isArrayType(classFieldType(e))) return TYPED;
+    return plural || PLURAL_RE.test(e.name.text) ? { origin: "input", viaElement: false } : UNRANKED;
+  }
   if (ts.isPropertyAccessExpression(e)) {
     const base = unwrap(e.expression);
     const pluralHere = plural || PLURAL_RE.test(e.name.text);
@@ -334,6 +358,23 @@ function originOf(expr: ts.Expression, plural: boolean, depth: number): Origin {
   return UNRANKED;
 }
 
+function classFieldType(access: ts.PropertyAccessExpression): ts.TypeNode | undefined {
+  let cur: ts.Node | undefined = access.parent;
+  while (cur && !ts.isClassLike(cur)) cur = cur.parent;
+  if (!cur) return undefined;
+  for (const m of cur.members) {
+    if (ts.isPropertyDeclaration(m) && m.name.getText() === access.name.text) return m.type;
+  }
+  return undefined;
+}
+
+export function isImportedConstant(expr: ts.Expression | null): boolean {
+  const e = expr ? unwrap(expr) : null;
+  if (!e || !ts.isIdentifier(e) || !CONSTANT_NAME_RE.test(e.text)) return false;
+  const declared = resolveDeclaration(e);
+  return declared.kind === "import" && !declared.namespace && !isMutated(e.getSourceFile(), e.text);
+}
+
 export function classifyCollection(expr: ts.Expression | null): Origin {
   return expr ? originOf(expr, false, 0) : UNRANKED;
 }
@@ -342,7 +383,11 @@ function indexLoopCollection(loop: ts.ForStatement): ts.Expression | null {
   const cond = loop.condition;
   if (!cond || !ts.isBinaryExpression(cond)) return null;
   const bound = unwrap(cond.right);
-  return ts.isPropertyAccessExpression(bound) && bound.name.text === "length" ? bound.expression : null;
+  if (ts.isPropertyAccessExpression(bound) && bound.name.text === "length") return bound.expression;
+  if (!ts.isIdentifier(bound) || !loop.initializer || !ts.isVariableDeclarationList(loop.initializer)) return null;
+  const cached = loop.initializer.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === bound.text)?.initializer;
+  const len = cached ? unwrap(cached) : undefined;
+  return len && ts.isPropertyAccessExpression(len) && len.name.text === "length" ? len.expression : null;
 }
 
 export function enclosingLoop(node: ts.Node): { readonly loop: ts.Node; readonly collection: ts.Expression | null } | null {
@@ -353,7 +398,10 @@ export function enclosingLoop(node: ts.Node): { readonly loop: ts.Node; readonly
     if (ts.isWhileStatement(cur) || ts.isDoStatement(cur) || ts.isForInStatement(cur)) return { loop: cur, collection: null };
     if (ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) {
       const source = elementSource(cur);
-      return source ? { loop: cur, collection: source } : null;
+      if (source) return { loop: cur, collection: source };
+      if (!ts.isCallExpression(cur.parent) || !cur.parent.arguments.includes(cur as ts.Expression)) return null;
+      cur = cur.parent.parent;
+      continue;
     }
     if (ts.isFunctionLike(cur)) return null;
     cur = cur.parent;

@@ -68,6 +68,21 @@ describe("@repospec/perf exponential-recursion and quadratic-hotspot signal", ()
       symbol: "split",
       code: "export function split(a: number, b: number): number { if (a <= 0 || b <= 0) return 1; return split(a - 1, 0) + split(0, b - 1); }",
     },
+    {
+      name: "a merge sort over two halves split at one midpoint",
+      symbol: "msort",
+      code: "declare function merge(a: number[], b: number[]): number[]; export function msort(items: number[]): number[] { if (items.length <= 1) return items; const mid = items.length >> 1; return merge(msort(items.slice(0, mid)), msort(items.slice(mid))); }",
+    },
+    {
+      name: "a range sum over two halves",
+      symbol: "sumHalves",
+      code: "export function sumHalves(items: number[]): number { if (items.length === 1) return items[0] ?? 0; const mid = Math.floor(items.length / 2); return sumHalves(items.slice(0, mid)) + sumHalves(items.slice(mid)); }",
+    },
+    {
+      name: "a children walk alongside a head slice",
+      symbol: "flatten",
+      code: "type N = { children: N[] }; export function flatten(nodes: N[]): number { if (nodes.length === 0) return 0; const [head] = nodes; return 1 + (head ? head.children.reduce((s, c) => s + flatten([c]), 0) : 0) + flatten(nodes.slice(1)); }",
+    },
   ])("does not report $name as O(2^n)", ({ code, symbol }) => {
     const time = timeOf(code, symbol);
     expect(time).toBeDefined();
@@ -100,6 +115,11 @@ describe("@repospec/perf exponential-recursion and quadratic-hotspot signal", ()
     { name: "subset enumeration with a scratch array", symbol: "subsets", code: "export function subsets(i: number, n: number, pick: number[], out: number[][]): void { if (i === n) { out.push([...pick]); return; } pick.push(i); subsets(i + 1, n, pick, out); pick.pop(); subsets(i + 1, n, pick, out); }" },
     { name: "a context Map read with a constant key", symbol: "grid", code: "export function grid(n: number, ctx: Map<string, number>): number { const scale = ctx.get('scale') ?? 1; if (n <= 1) { ctx.set('last', n); return scale; } return grid(n - 1, ctx) + grid(n - 2, ctx); }" },
     { name: "a non-memo wrapper around an arrow", symbol: "fw", code: "declare function wrap<T>(f: T): T; export const fw = wrap((n: number): number => (n <= 1 ? n : fw(n - 1) + fw(n - 2)));" },
+    { name: "decode-ways over string slices", symbol: "decode", code: "export function decode(s: string): number { if (s.length === 0) return 1; if (s[0] === '0') return 0; let n = decode(s.slice(1)); if (s.length > 1 && Number(s.slice(0, 2)) <= 26) n += decode(s.slice(2)); return n; }" },
+    { name: "subset-sum over array slices", symbol: "canSum", code: "export function canSum(nums: number[], t: number): boolean { if (t === 0) return true; if (nums.length === 0) return false; return canSum(nums.slice(1), t - (nums[0] ?? 0)) || canSum(nums.slice(1), t); }" },
+    { name: "front and back slices of one string", symbol: "pp", code: "export function pp(s: string): number { if (s.length <= 1) return 0; return 1 + Math.min(pp(s.slice(1)), pp(s.slice(0, -1))); }" },
+    { name: "substring and subarray steps", symbol: "trimWays", code: "export function trimWays(s: string, b: Uint8Array): number { if (s.length === 0 || b.length === 0) return 1; return trimWays(s.substring(1), b) + trimWays(s, b.subarray(1)); }" },
+    { name: "an object spread with a stepped field", symbol: "solve", code: "type S = { n: number; k: number }; export function solve(state: S): number { if (state.n <= 1) return 1; return solve({ ...state, n: state.n - 1 }) + solve({ ...state, n: state.n - 2 }); }" },
   ])("still reports $name as O(2^n)", ({ code, symbol }) => {
     expect(timeOf(code, symbol)).toBe("O(2^n)");
   });
@@ -128,7 +148,6 @@ describe("@repospec/perf exponential-recursion and quadratic-hotspot signal", ()
     { name: "a lower-case literal list", code: "const allowed = ['draft', 'sent']; export function pick(xs: Array<{ state: string }>) { const out = []; for (const x of xs) if (allowed.indexOf(x.state) >= 0) out.push(x); return out; }" },
     { name: "Object.values of an enum", code: "enum Color { Red = 'r', Blue = 'b' } export function pick(xs: Array<{ c: string }>) { return xs.filter((x) => Object.values(Color).some((v) => v === x.c)); }" },
     { name: "an outer literal list", code: "export function lookup(orders: Array<{ id: string }>) { return ['open', 'closed'].map((s) => orders.find((o) => o.id === s)); }" },
-    { name: "an imported upper-case constant as the outer list", code: "import { ALL_KINDS } from './kinds'; export function f(kinds: string[]) { return ALL_KINDS.filter((k) => !kinds.includes(k)); }" },
   ])("skips quadratic lookups over $name", ({ code }) => {
     expect(quadraticHits(code)).toHaveLength(0);
   });
@@ -142,6 +161,8 @@ describe("@repospec/perf exponential-recursion and quadratic-hotspot signal", ()
     { name: "Object.keys of a map filled in a loop", file: "src/orders.ts", code: "export function known(rows: Array<{ id: string }>, ids: string[]) { const byId: Record<string, unknown> = {}; for (const r of rows) byId[r.id] = r; return ids.filter((id) => Object.keys(byId).includes(id)); }" },
     { name: "a bare list() helper result", file: "src/orders.ts", code: "declare function list(x: unknown): string[]; export function f(orders: Array<{ notes: unknown; id: string }>) { return orders.filter((o) => list(o.notes).some((n) => n === o.id)); }" },
     { name: "a string search over file text", file: "src/check.ts", code: "import { readFile } from 'node:fs/promises'; export async function f(files: string[], needles: string[]) { const out = []; for (const file of files) for (const n of needles) if ((await readFile(file, 'utf8')).includes(n)) out.push(file); return out; }" },
+    { name: "an imported upper-case constant as the outer list", file: "src/orders.ts", code: "import { ALL_KINDS } from './kinds'; export function f(kinds: string[]) { return ALL_KINDS.filter((k) => !kinds.includes(k)); }" },
+    { name: "an imported upper-case data table", file: "src/orders.ts", code: "import { POSTAL_TABLE } from './data/postal'; export function f(addrs: Array<{ zip: string }>) { return addrs.filter((a) => POSTAL_TABLE.includes(a.zip)); }" },
   ])("down-ranks $name to medium (info)", ({ code, file }) => {
     const hits = quadraticHits(code, file);
     expect(hits.length).toBeGreaterThan(0);
@@ -187,6 +208,13 @@ describe("@repospec/perf exponential-recursion and quadratic-hotspot signal", ()
     { name: "a package-level src folder named like tooling", file: "packages/tools/src/x.ts", code: "export function shared(ids: string[], rows: Array<{ id: string }>) { return rows.filter((r) => ids.includes(r.id)); }" },
     { name: "an infra package with a src folder", file: "packages/infra/src/x.ts", code: "export function shared(ids: string[], rows: Array<{ id: string }>) { return rows.filter((r) => ids.includes(r.id)); }" },
     { name: "an I/O element's sub-array", code: "declare const db: { list(): Promise<Array<{ tags: string[] }>> }; export async function f(tag: string) { const posts = await db.list(); return posts.filter((p) => p.tags.includes(tag)); }" },
+    { name: "a tools folder inside an app's src", file: "src/agent/tools/rank.ts", code: "export function shared(ids: string[], rows: Array<{ id: string }>) { return rows.filter((r) => ids.includes(r.id)); }" },
+    { name: "a tools folder under a server src", file: "server/src/tools/merge.ts", code: "export function shared(ids: string[], rows: Array<{ id: string }>) { return rows.filter((r) => ids.includes(r.id)); }" },
+    { name: "a singular class field typed as an array", code: "export class Worker { queue: Array<{ id: string }> = []; waiting(ids: string[]) { return ids.filter((id) => this.queue.some((j) => j.id === id)); } }" },
+    { name: "an annotated local array", code: "type Row = { id: string }; declare function applyFilters(): Row[]; export function f(ids: string[]) { const visible: Row[] = applyFilters(); return ids.map((id) => visible.find((r) => r.id === id)); }" },
+    { name: "an inner index loop with a cached length", code: "type R = { id: string }; export function common(a: R[], b: R[]) { let n = 0; for (let i = 0; i < a.length; i++) { for (let j = 0, m = b.length; j < m; j++) { if (a[i].id === b[j].id) n += 1; } } return n; }" },
+    { name: "a lookup inside a non-element arrow in a loop", code: "declare function limit<T>(f: () => T): T; export function f(ids: string[], users: Array<{ id: string }>) { return ids.map((id) => limit(() => users.find((u) => u.id === id))); }" },
+    { name: "a plural sub-array of a found element", code: "export function starred(users: Array<{ id: string; starredItemIds: string[] }>, uid: string, items: Array<{ id: string }>) { const user = users.find((u) => u.id === uid); return items.filter((it) => user?.starredItemIds.includes(it.id)); }" },
   ])("keeps $name at high (warn)", ({ code, file }) => {
     expect(quadraticHits(code, file).some((h) => h.severity === "high")).toBe(true);
   });

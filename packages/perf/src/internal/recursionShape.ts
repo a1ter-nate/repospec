@@ -1,6 +1,7 @@
 import ts from "typescript";
 
 const SHRINK_OPERATORS = new Set([ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken]);
+const SLICE_METHODS = new Set(["slice", "substring", "subarray"]);
 
 function unwrap(expr: ts.Expression): ts.Expression {
   let cur = expr;
@@ -23,10 +24,48 @@ function steppedName(id: ts.Expression, ctx: StepContext): string | null {
   return ctx.aliases.get(id.text) ?? null;
 }
 
+function isZero(expr: ts.Expression | undefined): boolean {
+  const e = expr ? unwrap(expr) : undefined;
+  return e !== undefined && ts.isNumericLiteral(e) && Number(e.text) === 0;
+}
+
+function isNegative(expr: ts.Expression | undefined): boolean {
+  if (!expr) return false;
+  const e = unwrap(expr);
+  return ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken;
+}
+
+function slicedParameter(e: ts.Expression, ctx: StepContext): string | null {
+  if (!ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || !SLICE_METHODS.has(e.expression.name.text)) return null;
+  const name = steppedName(unwrap(e.expression.expression), ctx);
+  if (!name) return null;
+  const [start, end] = e.arguments;
+  if (start && !isZero(start) && end === undefined) return name;
+  return isZero(start) && isNegative(end) ? name : null;
+}
+
+function spreadStepParameter(e: ts.Expression, ctx: StepContext): string | null {
+  if (!ts.isObjectLiteralExpression(e)) return null;
+  const spread = e.properties.find(ts.isSpreadAssignment);
+  const base = spread ? unwrap(spread.expression) : undefined;
+  if (!base || !ts.isIdentifier(base) || !ctx.params.has(base.text)) return null;
+  const stepped = e.properties.some((p) => {
+    if (!ts.isPropertyAssignment(p)) return false;
+    const v = unwrap(p.initializer);
+    if (!ts.isBinaryExpression(v) || !SHRINK_OPERATORS.has(v.operatorToken.kind) || !isStepOperand(v.right)) return false;
+    const left = unwrap(v.left);
+    const owner = ts.isPropertyAccessExpression(left) ? unwrap(left.expression) : undefined;
+    return owner !== undefined && ts.isIdentifier(owner) && owner.text === base.text;
+  });
+  return stepped ? base.text : null;
+}
+
 function steppedParameter(arg: ts.Expression, ctx: StepContext): string | null {
   const e = unwrap(arg);
   const alias = ts.isIdentifier(e) ? ctx.aliases.get(e.text) : undefined;
   if (alias) return alias;
+  const structural = slicedParameter(e, ctx) ?? spreadStepParameter(e, ctx);
+  if (structural) return structural;
   if (!ts.isBinaryExpression(e) || !SHRINK_OPERATORS.has(e.operatorToken.kind)) return null;
   const left = unwrap(e.left);
   const right = unwrap(e.right);

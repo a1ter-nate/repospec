@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { mergeFragments } from "@repospec/core";
+import { analyzeSourcePerformance } from "@repospec/perf";
 import type { GraphFragment, SpecEdge, SpecNode } from "@repospec/plugin";
 import { extractFileCallGraph } from "@repospec/plugin-studio";
 
@@ -72,7 +73,22 @@ function medianWorkloadMs(n: number, rounds: number): number {
   return trials[1] ?? trials[0] ?? 0.05;
 }
 
+const PERF_SCAN_BUDGET_MS = 500;
+
+function checkPerfScanBudget(): void {
+  const fns = Array.from({ length: 3600 }, (_, i) => `export function f${i}(xs: string[]) { return xs.filter((x) => TABLE.includes(x)); }`);
+  const code = `import { TABLE } from './table';\n${fns.join("\n")}`;
+  if (code.length < 300_000) throw new Error("perf scan workload must be at least 300KB");
+  analyzeSourcePerformance(code.slice(0, 20_000), "src/warmup.ts");
+  const start = performance.now();
+  const hits = analyzeSourcePerformance(code, "src/large.ts").length;
+  const elapsed = performance.now() - start;
+  console.log(`Perf scan [${elapsed < PERF_SCAN_BUDGET_MS ? "PASS" : "FAIL"}]: ${Math.round(code.length / 1024)}KB in ${elapsed.toFixed(0)}ms (${hits} findings, budget ${PERF_SCAN_BUDGET_MS}ms)`);
+  if (elapsed >= PERF_SCAN_BUDGET_MS) process.exit(1);
+}
+
 function main(): void {
+  checkPerfScanBudget();
   measureWorkloadMs(128, 4);
   measureWorkloadMs(256, 3);
 

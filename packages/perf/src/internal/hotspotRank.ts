@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { classifyCollection, enclosingLoop } from "./innerCollectionOrigin.ts";
+import { classifyCollection, enclosingLoop, isImportedConstant } from "./innerCollectionOrigin.ts";
 import type { HotspotSignal } from "./types.ts";
 
 export interface HotspotRank {
@@ -9,10 +9,11 @@ export interface HotspotRank {
 
 const TINY_DOMAIN_WORDS = new Set(["weekday", "day", "month", "hour", "role", "scope", "locale", "language", "currency", "currencies", "column"]);
 const OPS_SEGMENTS = new Set([".github", "scripts", "script", "tools", "tooling", "ci", "infra", "e2e"]);
+const WORKSPACE_ROOTS = new Set(["packages", "apps", "services", "libs"]);
 
 function isOpsPath(file: string): boolean {
   const dirs = file.split("/").slice(0, -1);
-  const at = [0, 2].find((i) => OPS_SEGMENTS.has(dirs[i] ?? ""));
+  const at = OPS_SEGMENTS.has(dirs[0] ?? "") ? 0 : WORKSPACE_ROOTS.has(dirs[0] ?? "") && OPS_SEGMENTS.has(dirs[2] ?? "") ? 2 : undefined;
   return at !== undefined && !dirs.slice(at + 1).includes("src");
 }
 
@@ -62,7 +63,7 @@ export function rankLookupSite(file: string, site: ts.Node, innerExpr: ts.Expres
   const outer = firstUnboundedOuterLoop(innerLoop ? innerLoop.loop : site);
   if (inner.origin === "literal" || outer.allLiteral) return null;
   const perElement = inner.viaElement && loopNesting(site) < (innerExpr ? 2 : 3);
-  if (!outer.loop || inner.origin === "unranked") return { severity: "medium", hotspotSignal: isOpsPath(file) ? "tooling" : "unranked" };
+  if (!outer.loop || inner.origin === "unranked" || isImportedConstant(outer.collection)) return { severity: "medium", hotspotSignal: isOpsPath(file) ? "tooling" : "unranked" };
   if (inner.origin === "io") return { severity: "high", hotspotSignal: "io" };
   if (perElement) return { severity: "medium", hotspotSignal: "bounded" };
   if (isOpsPath(file)) return { severity: "medium", hotspotSignal: "tooling" };
