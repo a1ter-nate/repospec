@@ -22,7 +22,7 @@
         "featlock": "^0.1.0",
         "oxfmt": "^0.80.0",
         "oxlint": "^1.95.0",
-        "veristack": "^0.1.19",
+        "veristack": "^0.1.23",
       },
       "optionalDependencies": {
         "@resvg/resvg-js": "^2.6.2",
@@ -530,7 +530,7 @@
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 
-    "veristack": ["veristack@0.1.19", "", { "dependencies": { "oxc-parser": "^0.160.0", "smol-toml": "^1.9.1", "yaml": "^2.9.1" }, "bin": { "vstack": "bin/vstack.mjs", "veristack": "bin/vstack.mjs" } }, "sha512-fjxbTDN2ZpQYVV657AmHMB8CcmImCRcurpiCDbC0NNfZkoJ1yTYLp2QckobfZoNzqClxVpYKRqVH3TWaawDRog=="],
+    "veristack": ["veristack@0.1.23", "", { "dependencies": { "oxc-parser": "^0.160.0", "smol-toml": "^1.9.1", "yaml": "^2.9.1" }, "bin": { "vstack": "bin/vstack.mjs", "veristack": "bin/vstack.mjs" } }, "sha512-Lj86DaklnQHy3FNqWl5ZUO2b+RUA/3ClIQ5S0tg+2nxbChPpwuYVocA0XJ6DodPCl3/5NpBuNsDPyMdVD2anFg=="],
 
     "ws": ["ws@8.23.0", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ=="],
 
