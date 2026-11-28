@@ -144,7 +144,7 @@ export interface DbForeignKeyFact {
 
 export interface EnvBindingFact {
   envName: string;
-  sourceKind: "code_read" | "env_example" | "iac_env" | "iac_secret" | "ci_config";
+  sourceKind: "code_read" | "code_provided" | "env_example" | "iac_env" | "iac_secret" | "ci_config";
   unit: string;
   file: string;
   line: number;

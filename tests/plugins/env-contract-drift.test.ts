@@ -1,0 +1,208 @@
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { scanRepo } from "@repospec/core";
+
+function writeFile(root: string, rel: string, content: string): void {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, "utf8");
+}
+
+const WORKFLOW = `name: deploy
+on: [push]
+env:
+  ACME_WF_LEVEL: "1"
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    env:
+      ACME_JOB_LEVEL: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/ci/run.mjs
+        env:
+          ACME_STEP_LEVEL: \${{ vars.LEVEL }}
+`;
+
+const COMPOSITE_ACTION = `name: setup-cache
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: node "$GITHUB_ACTION_PATH/configure.mjs"
+      env:
+        ACME_CACHE_MODE: \${{ inputs.mode }}
+`;
+
+const NODE_ACTION = `name: notify
+inputs:
+  channel:
+    description: target channel
+runs:
+  using: node20
+  main: index.mjs
+`;
+
+const CI_SCRIPT = `const levels = [process.env.ACME_WF_LEVEL, process.env.ACME_JOB_LEVEL, process.env.ACME_STEP_LEVEL];
+const mode = process.env.ACME_CACHE_MODE;
+const channel = process.env.INPUT_CHANNEL;
+const flag = process.env.ACME_UNDECLARED_FLAG;
+console.log(levels, mode, channel, flag);
+`;
+
+const WRITER = `process.env.ACME_WRITTEN = "true";
+process.env["ACME_WRITTEN_B"] = "1";
+process.env.ACME_DEFAULTED ??= "on";
+Object.assign(process.env, { ACME_ASSIGNED: "1" });
+delete process.env.ACME_DELETED;
+process.env.ACME_COPY_TARGET = process.env.ACME_COPY_SOURCE ?? "";
+`;
+
+const WRITER_READER = `export const written = [process.env.ACME_WRITTEN, process.env.ACME_WRITTEN_B, process.env.ACME_DEFAULTED, process.env.ACME_ASSIGNED];
+`;
+
+const PARENT = `import { execFileSync, spawn } from "node:child_process";
+spawn("node", ["child.mjs"], { env: { ...process.env, ACME_CHILD_TOKEN: "x", "ACME_CHILD_QUOTED": "y" } });
+const childEnv = { ...process.env, ACME_CHILD_VIA_VAR: "z" };
+execFileSync("node", ["child.mjs"], { env: childEnv, stdio: "inherit" });
+`;
+
+const EXPORTER = `import { appendFileSync } from "node:fs";
+appendFileSync(process.env.GITHUB_ENV, \`ACME_EXPORT_PRESENT=\${Date.now() > 0}\\n\`);
+const values = { ACME_EXPORT_USER: "u", ACME_EXPORT_KEY: "k" };
+for (const [key, value] of Object.entries(values)) {
+  appendFileSync(process.env.GITHUB_ENV, \`\${key}=\${value}\\n\`);
+}
+`;
+
+const EXPORT_READER = `console.log(process.env.ACME_EXPORT_PRESENT, process.env.ACME_EXPORT_USER, process.env.ACME_EXPORT_KEY, process.env.ACME_EXPORT_OTHER);
+`;
+
+const CHILD = `console.log(process.env.ACME_CHILD_TOKEN, process.env.ACME_CHILD_QUOTED, process.env.ACME_CHILD_VIA_VAR, process.env.ACME_CHILD_MISSING);
+`;
+
+const PLATFORM = `export const flags = [
+  process.env.VITEST,
+  process.env.NODE_TEST_CONTEXT,
+  process.env.FIREBASE_CONFIG,
+  process.env.PUBSUB_EMULATOR_HOST,
+  process.env.GOOGLE_APPLICATION_CREDENTIALS,
+  process.env.NO_PROXY,
+  process.env.MODE,
+];
+`;
+
+const VITE_CONFIG = `export const viteFlags = {
+  prod: import.meta.env.PROD,
+  dev: import.meta.env.DEV,
+  mode: import.meta.env.MODE,
+  ssr: import.meta.env.SSR,
+  base: import.meta.env.BASE_URL,
+  api: import.meta.env.VITE_ACME_API_URL,
+};
+`;
+
+const TURBO_READER = `export const turbo = [process.env.ACME_NESTED_TURBO, process.env.ACME_TASK_PASS, process.env.ACME_GLOBAL_PASS, process.env.ACME_ROOT_TASK_PASS];
+`;
+
+describe("sql:env-contract-drift declarations from CI, child-process env, writes, and platform runtimes", () => {
+  let tmp = "";
+  let flagged = new Set<string>();
+
+  beforeAll(async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "repospec-env-drift-"));
+    writeFile(tmp, "package.json", JSON.stringify({ name: "acme-env", version: "1.0.0", type: "module" }));
+    writeFile(tmp, ".env.example", "ACME_DB_URL=\n");
+    writeFile(tmp, ".github/workflows/deploy.yml", WORKFLOW);
+    writeFile(tmp, ".github/actions/setup-cache/action.yml", COMPOSITE_ACTION);
+    writeFile(tmp, ".github/actions/notify/action.yml", NODE_ACTION);
+    writeFile(tmp, "scripts/ci/run.mjs", CI_SCRIPT);
+    writeFile(tmp, "scripts/writer.mjs", WRITER);
+    writeFile(tmp, "src/written.ts", WRITER_READER);
+    writeFile(tmp, "scripts/parent.mjs", PARENT);
+    writeFile(tmp, "scripts/child.mjs", CHILD);
+    writeFile(tmp, "src/platform.ts", PLATFORM);
+    writeFile(tmp, "src/viteConfig.ts", VITE_CONFIG);
+    writeFile(tmp, "src/turboReads.ts", TURBO_READER);
+    writeFile(tmp, "scripts/ci/export.mjs", EXPORTER);
+    writeFile(tmp, "scripts/ci/probe.mjs", EXPORT_READER);
+    writeFile(tmp, "scripts/tool.mjs", "console.log(process.env.ACME_TOOL_BIN);\n");
+    writeFile(
+      tmp,
+      "scripts/tool.test.mjs",
+      'import { spawnSync } from "node:child_process";\nprocess.env.ACME_TOOL_BIN = "/bin/true";\nspawnSync("node", ["tool.mjs"], { env: { ...process.env, ACME_TOOL_BIN: "/bin/true" } });\n',
+    );
+    writeFile(tmp, "src/db.ts", "export const db = process.env.ACME_DB_URL;\n");
+    writeFile(
+      tmp,
+      "turbo.json",
+      JSON.stringify({ globalPassThroughEnv: ["ACME_GLOBAL_PASS"], tasks: { build: { passThroughEnv: ["ACME_ROOT_TASK_PASS"] } } }),
+    );
+    writeFile(
+      tmp,
+      "apps/web/turbo.json",
+      JSON.stringify({ extends: ["//"], tasks: { build: { env: ["WEB_PUBLIC_*", "ACME_NESTED_TURBO"], passThroughEnv: ["ACME_TASK_PASS"] } } }),
+    );
+
+    const res = await scanRepo(tmp, { dbPath: path.join(tmp, ".out", "spec.sqlite") });
+    const db = new Database(res.dbPath, { readonly: true });
+    try {
+      const rows = db
+        .query("SELECT subject FROM invariant_evidence WHERE rule_id = 'sql:env-contract-drift'")
+        .all() as Array<{ subject: string }>;
+      flagged = new Set(rows.map((r) => r.subject));
+    } finally {
+      db.close();
+    }
+  });
+
+  afterAll(() => {
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test("workflow, job, and step env plus action step env and node action inputs count as declared", () => {
+    for (const name of ["ACME_WF_LEVEL", "ACME_JOB_LEVEL", "ACME_STEP_LEVEL", "ACME_CACHE_MODE", "INPUT_CHANNEL"]) {
+      expect(flagged.has(name)).toBe(false);
+    }
+  });
+
+  test("process.env assignments, Object.assign, and delete are not undeclared reads", () => {
+    for (const name of ["ACME_WRITTEN", "ACME_WRITTEN_B", "ACME_DEFAULTED", "ACME_ASSIGNED", "ACME_DELETED", "ACME_COPY_TARGET"]) {
+      expect(flagged.has(name)).toBe(false);
+    }
+  });
+
+  test("env passed to spawned child processes counts as declared", () => {
+    for (const name of ["ACME_CHILD_TOKEN", "ACME_CHILD_QUOTED", "ACME_CHILD_VIA_VAR"]) {
+      expect(flagged.has(name)).toBe(false);
+    }
+  });
+
+  test("variables exported to later workflow steps through GITHUB_ENV count as declared", () => {
+    for (const name of ["ACME_EXPORT_PRESENT", "ACME_EXPORT_USER", "ACME_EXPORT_KEY"]) {
+      expect(flagged.has(name)).toBe(false);
+    }
+  });
+
+  test("platform, test-runner, and Vite built-in variables are ignored", () => {
+    for (const name of ["VITEST", "NODE_TEST_CONTEXT", "FIREBASE_CONFIG", "PUBSUB_EMULATOR_HOST", "GOOGLE_APPLICATION_CREDENTIALS", "NO_PROXY", "PROD", "DEV", "SSR", "BASE_URL"]) {
+      expect(flagged.has(name)).toBe(false);
+    }
+  });
+
+  test("nested turbo.json env and every passThroughEnv form count as declared", () => {
+    for (const name of ["ACME_NESTED_TURBO", "ACME_TASK_PASS", "ACME_GLOBAL_PASS", "ACME_ROOT_TASK_PASS"]) {
+      expect(flagged.has(name)).toBe(false);
+    }
+  });
+
+  test("undeclared reads still fire", () => {
+    for (const name of ["ACME_UNDECLARED_FLAG", "ACME_TOOL_BIN", "ACME_COPY_SOURCE", "ACME_CHILD_MISSING", "ACME_EXPORT_OTHER", "MODE", "VITE_ACME_API_URL"]) {
+      expect(flagged.has(name)).toBe(true);
+    }
+    expect(flagged.has("ACME_DB_URL")).toBe(false);
+  });
+});
