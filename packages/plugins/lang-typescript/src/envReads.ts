@@ -2,6 +2,7 @@ import ts from "typescript";
 import type { AstIndexData, FactEdgeRecord } from "@repospec/plugin";
 import { isSecretEnvName } from "@repospec/plugin";
 import { childProcessEnv, isEnvSupportFile, objectLiteralKeys, resolveObject, type ProvidedEnvKey } from "./childProcessEnv.ts";
+import { unconditionalWriteEndLine } from "./envWrites.ts";
 import { githubEnvExportNames } from "./githubEnvExports.ts";
 
 function isEnvObjectExpr(expr: ts.Expression, sf: ts.SourceFile): boolean {
@@ -56,12 +57,6 @@ export function collectTsSymbolImports(params: {
 }
 
 const VITE_BUILTIN_ENV = new Set(["PROD", "DEV", "MODE", "SSR", "BASE_URL"]);
-const ASSIGN_OPERATORS = new Set([
-  ts.SyntaxKind.EqualsToken,
-  ts.SyntaxKind.QuestionQuestionEqualsToken,
-  ts.SyntaxKind.BarBarEqualsToken,
-  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
-]);
 
 type EnvAccessRole = "read" | "write" | "delete";
 type EnvSourceKind = "code_read" | "code_provided" | "ci_config";
@@ -69,7 +64,7 @@ type EnvSourceKind = "code_read" | "code_provided" | "ci_config";
 function envAccessRole(node: ts.Expression): EnvAccessRole {
   const parent = node.parent;
   if (ts.isDeleteExpression(parent)) return "delete";
-  if (ts.isBinaryExpression(parent) && parent.left === node && ASSIGN_OPERATORS.has(parent.operatorToken.kind)) return "write";
+  if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) return "write";
   return "read";
 }
 
@@ -97,12 +92,14 @@ function collectProvidedFromCall(
 ): void {
   const { sf, rel, fileSet } = ctx;
   for (const name of githubEnvExportNames(call, sf)) pushEnv(name, call.getStart(sf), { sourceKind: "ci_config" });
-  for (const key of objectAssignKeys(call, sf)) pushEnv(key.name, key.pos.getStart(sf), { sourceKind: "code_provided" });
+  const assignLine = unconditionalWriteEndLine(call, sf);
+  if (assignLine !== null) {
+    for (const key of objectAssignKeys(call, sf)) pushEnv(key.name, key.pos.getStart(sf), { sourceKind: "code_provided", line: assignLine });
+  }
   const child = childProcessEnv(call, sf, rel, fileSet);
   for (const key of child.keys) {
     const pos = key.pos.getStart(sf);
     for (const childFile of child.childFiles) pushEnv(key.name, pos, { sourceKind: "code_provided", scope: childFile, line: 0 });
-    if (child.childFiles.length === 0) pushEnv(key.name, pos, { sourceKind: "code_provided" });
   }
 }
 
@@ -135,7 +132,10 @@ export function collectTsEnvRead(params: {
     if (envObj.getText(sf) === "import.meta.env" && VITE_BUILTIN_ENV.has(envName)) return;
     const role = envAccessRole(access);
     if (role === "read") pushEnv(envName, access.getStart(sf));
-    else if (role === "write" && !isSupport) pushEnv(envName, access.getStart(sf), { sourceKind: "code_provided" });
+    else if (role === "write" && !isSupport) {
+      const line = unconditionalWriteEndLine(access, sf);
+      if (line !== null) pushEnv(envName, access.getStart(sf), { sourceKind: "code_provided", line });
+    }
   };
 
   if (ts.isCallExpression(node)) {

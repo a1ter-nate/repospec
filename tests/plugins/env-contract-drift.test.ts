@@ -97,6 +97,40 @@ spawn("ffmpeg", ["-i", "in.mp4"], { env: { ...process.env, ACME_PAY_SECRET: "p" 
 exec("vite build", { env: { ...process.env, ACME_BUILD_FLAG: "1" } });
 `;
 
+const MIGRATE = `import { execSync } from "node:child_process";
+import { execa } from "execa";
+execSync("npx dbtool migrate deploy", { env: { ...process.env, ACME_DB_DSN: "postgres://local" } });
+export const dsn = process.env.ACME_DB_DSN;
+await execa("chromium", ["--headless"], { env: { ACME_BROWSER_PATH: "/usr/bin/chromium" } });
+export const browser = process.env.ACME_BROWSER_PATH;
+`;
+
+const CONDITIONAL = `process.env.ACME_SELF_DEFAULT =
+  process.env.ACME_SELF_DEFAULT ?? "x";
+if (process.argv.includes("--local")) process.env.ACME_LOCAL_KEY = "k";
+const devDefaults = { ACME_DEV_DEFAULT: "1" };
+if (process.env.NODE_ENV !== "production") Object.assign(process.env, devDefaults);
+process.argv.length > 2 ? (process.env.ACME_TERNARY_KEY = "t") : undefined;
+function configureUncalled(): void {
+  process.env.ACME_UNCALLED = "1";
+}
+function configureCalled(): void {
+  process.env.ACME_CALLED = "1";
+}
+configureCalled();
+process.env.ACME_OR_DEFAULTED ||= "on";
+export const values = [
+  process.env.ACME_SELF_DEFAULT,
+  process.env.ACME_LOCAL_KEY,
+  process.env.ACME_DEV_DEFAULT,
+  process.env.ACME_TERNARY_KEY,
+  process.env.ACME_UNCALLED,
+  process.env.ACME_CALLED,
+  process.env.ACME_OR_DEFAULTED,
+];
+export { configureUncalled };
+`;
+
 const MEDIA_CONFIG = `export const pay = process.env.ACME_PAY_SECRET;
 export const build = process.env.ACME_BUILD_FLAG;
 `;
@@ -116,10 +150,10 @@ jobs:
       - run: "true"
 `;
 
-const PARENT = `import { execFileSync, spawn } from "node:child_process";
+const PARENT = `import { fork, spawn } from "node:child_process";
 spawn("node", ["child.mjs"], { env: { ...process.env, ACME_CHILD_TOKEN: "x", "ACME_CHILD_QUOTED": "y", ACME_CHILD_SCOPED: "s" } });
-const childEnv = { ...process.env, ACME_CHILD_VIA_VAR: "z" };
-execFileSync("node", ["child.mjs"], { env: childEnv, stdio: "inherit" });
+const workerVars = { ACME_CHILD_VIA_VAR: "z" };
+fork("child.mjs", [], { env: workerVars });
 `;
 
 const EXPORTER = `import { appendFileSync } from "node:fs";
@@ -191,6 +225,8 @@ describe("sql:env-contract-drift declarations from CI, child-process env, writes
     writeFile(tmp, "src/secretClear.ts", SECRET_CLEAR);
     writeFile(tmp, "tools/media/encode.ts", MEDIA_ENCODER);
     writeFile(tmp, "tools/media/config.ts", MEDIA_CONFIG);
+    writeFile(tmp, "tools/db/migrate.ts", MIGRATE);
+    writeFile(tmp, "src/conditional.ts", CONDITIONAL);
     writeFile(tmp, ".github/workflows/keys.yml", KEY_LINES_WORKFLOW);
     writeFile(tmp, "scripts/tool.mjs", "console.log(process.env.ACME_TOOL_BIN);\n");
     writeFile(
@@ -237,7 +273,7 @@ describe("sql:env-contract-drift declarations from CI, child-process env, writes
   });
 
   test("process.env assignments, Object.assign, and delete are not undeclared reads", () => {
-    for (const name of ["ACME_WRITTEN", "ACME_WRITTEN_B", "ACME_DEFAULTED", "ACME_ASSIGNED", "ACME_DELETED", "ACME_COPY_TARGET"]) {
+    for (const name of ["ACME_WRITTEN", "ACME_WRITTEN_B", "ACME_ASSIGNED", "ACME_DELETED", "ACME_COPY_TARGET"]) {
       expect(flagged.has(name)).toBe(false);
     }
   });
@@ -281,6 +317,17 @@ describe("sql:env-contract-drift declarations from CI, child-process env, writes
     for (const name of ["ACME_E2E_PORT", "ACME_PAY_SECRET", "ACME_BUILD_FLAG"]) {
       expect(flagged.has(name)).toBe(true);
     }
+  });
+
+  test("env passed to a child never declares the parent's own reads", () => {
+    for (const name of ["ACME_DB_DSN", "ACME_BROWSER_PATH"]) expect(flagged.has(name)).toBe(true);
+  });
+
+  test("conditional, self-defaulting, compound, and uncalled-function writes are not declarations", () => {
+    for (const name of ["ACME_SELF_DEFAULT", "ACME_LOCAL_KEY", "ACME_DEV_DEFAULT", "ACME_TERNARY_KEY", "ACME_UNCALLED", "ACME_DEFAULTED", "ACME_OR_DEFAULTED"]) {
+      expect(flagged.has(name)).toBe(true);
+    }
+    expect(flagged.has("ACME_CALLED")).toBe(false);
   });
 
   test("a same-file write covers only reads that come after it", () => {
