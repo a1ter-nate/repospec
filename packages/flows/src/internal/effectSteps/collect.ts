@@ -1,9 +1,18 @@
 import ts from "typescript";
-import type { FlowEffectKind, FlowLane, FlowStep } from "./types.ts";
+import type { FlowEffectKind, FlowLane, FlowStep } from "../types.ts";
+import type { StepScope } from "./stepScope.ts";
+import {
+  callNameOf,
+  isBoundedCall,
+  isProvisioningCall,
+  resourceOfCall,
+  throttleFieldsOf,
+  writtenKeysOf,
+} from "./guards.ts";
 
 const REQ_BODY_PARSE_RE = /(?:^|\.)(?:readJson|parseJson|parseBody|json|text|formData|arrayBuffer)$/i;
 const WRITE_NAME_RE =
-  /(?:^|\.)(update|save|create|insert|upsert|delete|remove|commit|write|set|patch|put|persist|capture|record|install|runInstall|backfill)/i;
+  /(?:^|\.)(update|save|create|insert|upsert|delete|remove|commit|write|set|patch|put|persist|capture|record|install|runInstall|backfill|recursiveDelete)/i;
 const READ_NAME_RE =
   /(?:^|\.)(get|find|fetch|read|load|list|query|lookup|check|resolve|select|count)/i;
 const TX_NAME_RE = /(?:commit.*document|runTransaction|transaction|\.tx\b|batch\.commit)/i;
@@ -19,19 +28,11 @@ function lineOf(sf: ts.SourceFile, node: ts.Node): number {
   return sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 }
 
-function callNameOf(expr: ts.Expression): string {
-  if (ts.isIdentifier(expr)) return expr.text;
-  if (ts.isPropertyAccessExpression(expr)) {
-    const left = callNameOf(expr.expression);
-    return left ? `${left}.${expr.name.text}` : expr.name.text;
-  }
-  return "";
-}
-
 function classifyCall(
   fnName: string,
   callExpr: ts.CallExpression,
-  awaited = false,
+  awaited: boolean,
+  messagingNames: ReadonlySet<string>,
 ): { op: FlowEffectKind; lane: FlowLane } {
   const txt = fnName || callExpr.expression.getText();
   const isClientJsonRead =
@@ -44,6 +45,7 @@ function classifyCall(
   if (CACHE_READ_RE.test(txt)) return { op: "cache_read", lane: "cache" };
   if (NOTIFY_RE.test(txt)) return { op: "notify", lane: "async_push" };
   if (ASYNC_ENQ_RE.test(txt)) return { op: "async_enqueue", lane: "async_push" };
+  if (isProvisioningCall(callExpr, messagingNames)) return { op: "call", lane: "handler" };
   if (TX_NAME_RE.test(txt)) return { op: "tx_commit", lane: "datastore" };
   if (EXT_HTTP_RE.test(txt)) return { op: "external_http", lane: "external" };
   if (REQ_BODY_PARSE_RE.test(txt)) return { op: "call", lane: "handler" };
@@ -134,14 +136,17 @@ interface WalkState {
   responseSent: boolean;
   parallelSeq: number;
   scopeSeq: number;
+  guards: Set<string>[];
 }
 
 export function collectFunctionSteps(
   sf: ts.SourceFile,
   relFile: string,
   body: ts.ConciseBody,
+  ctx: Pick<StepScope, "localBodies" | "messagingNames"> = { localBodies: new Map(), messagingNames: new Set() },
 ): FlowStep[] {
-  const ws: WalkState = { steps: [], responseSent: false, parallelSeq: 0, scopeSeq: 1 };
+  const aliases = new Map<string, ts.Expression>();
+  const ws: WalkState = { steps: [], responseSent: false, parallelSeq: 0, scopeSeq: 1, guards: [] };
   const taintedBySteps = new Map<string, Set<number>>();
 
   const addTaint = (names: readonly string[], stepIds: Iterable<number>): void => {
@@ -197,6 +202,24 @@ export function collectFunctionSteps(
     return step.index;
   };
 
+  const annotateStep = (idx: number, callExpr: ts.CallExpression, op: FlowEffectKind): void => {
+    const step = ws.steps[idx];
+    if (!step) return;
+    const resource = resourceOfCall(callExpr, op, aliases);
+    if (resource) step.resource = resource;
+    if (isBoundedCall(callExpr)) step.bounded = true;
+    if ((op === "db_write" || op === "tx_commit") && ws.guards.length > 0) {
+      const keys = writtenKeysOf(callExpr);
+      if (keys.some((k) => ws.guards.some((g) => g.has(k)))) step.guard = "branch";
+    }
+  };
+
+  const pushGuard = (cond: ts.Expression): boolean => {
+    const names = throttleFieldsOf(cond, aliases, ctx.localBodies);
+    if (names) ws.guards.push(names);
+    return names !== null;
+  };
+
   const visit = (
     node: ts.Node,
     inCatchTry: boolean,
@@ -209,8 +232,12 @@ export function collectFunctionSteps(
 
     if (ts.isBlock(node)) {
       let curScope = scopeId;
+      const guardBase = ws.guards.length;
       for (const stmt of node.statements) {
         visit(stmt, inCatchTry, curScope, [], parallelGroup, node);
+        if (ts.isIfStatement(stmt) && !stmt.elseStatement && EARLY_EXIT_RE.test(stmt.thenStatement.getText(sf))) {
+          pushGuard(stmt.expression);
+        }
         if (ts.isIfStatement(stmt) || isLoopStatement(stmt) || ts.isSwitchStatement(stmt)) {
           if (isLoopStatement(stmt) || ts.isSwitchStatement(stmt) || EARLY_EXIT_RE.test(stmt.getText(sf))) {
             ws.scopeSeq += 1;
@@ -218,17 +245,20 @@ export function collectFunctionSteps(
           }
         }
       }
+      ws.guards.length = guardBase;
       return;
     }
 
     if (ts.isIfStatement(node)) {
       visit(node.expression, inCatchTry, scopeId, [], parallelGroup, node);
+      const guarded = pushGuard(node.expression);
       ws.scopeSeq += 1;
       visit(node.thenStatement, inCatchTry, ws.scopeSeq, [], parallelGroup, node);
       if (node.elseStatement) {
         ws.scopeSeq += 1;
         visit(node.elseStatement, inCatchTry, ws.scopeSeq, [], parallelGroup, node);
       }
+      if (guarded) ws.guards.pop();
       if (EARLY_EXIT_RE.test(node.thenStatement.getText(sf))) {
         pushStep("guard:early-return", "call", "handler", lineOf(sf, node), false, scopeId, parallelGroup);
       }
@@ -238,10 +268,12 @@ export function collectFunctionSteps(
     if (ts.isConditionalExpression(node)) {
       visit(node.condition, inCatchTry, scopeId, [], parallelGroup, node);
       addTaint(targetNames, findDepSteps(node.condition));
+      const guarded = pushGuard(node.condition);
       ws.scopeSeq += 1;
       visit(node.whenTrue, inCatchTry, ws.scopeSeq, targetNames, parallelGroup, node);
       ws.scopeSeq += 1;
       visit(node.whenFalse, inCatchTry, ws.scopeSeq, targetNames, parallelGroup, node);
+      if (guarded) ws.guards.pop();
       return;
     }
 
@@ -282,6 +314,7 @@ export function collectFunctionSteps(
     }
 
     if (ts.isVariableDeclaration(node) && node.initializer) {
+      if (ts.isIdentifier(node.name)) aliases.set(node.name.text, node.initializer);
       const names = collectBindingNames(node.name);
       addTaint(names, findDepSteps(node.initializer));
       visit(node.initializer, inCatchTry, scopeId, names, parallelGroup, node);
@@ -297,8 +330,10 @@ export function collectFunctionSteps(
       }
       if (isShortCircuitOp(node.operatorToken.kind)) {
         visit(node.left, inCatchTry, scopeId, targetNames, parallelGroup, node);
+        const guarded = pushGuard(node.left);
         ws.scopeSeq += 1;
         visit(node.right, inCatchTry, ws.scopeSeq, targetNames, parallelGroup, node);
+        if (guarded) ws.guards.pop();
         return;
       }
     }
@@ -321,11 +356,12 @@ export function collectFunctionSteps(
           addTaint(targetNames, [idx, ...depSteps]);
           return;
         }
-        const cls = classifyCall(fn, inner, true);
+        const cls = classifyCall(fn, inner, true, ctx.messagingNames);
         if (cls.op !== "call") {
           const firstArg = inner.arguments[0];
           const target = firstArg && ts.isStringLiteral(firstArg) ? firstArg.text : undefined;
           const idx = pushStep(fn || "await", cls.op, cls.lane, lineOf(sf, inner), inCatchTry, scopeId, parallelGroup, target, depSteps);
+          annotateStep(idx, inner, cls.op);
           addTaint(targetNames, [idx, ...depSteps]);
           if (cls.op === "span") {
             for (const arg of inner.arguments) {
@@ -344,14 +380,14 @@ export function collectFunctionSteps(
       const resKind = responseStatusKind(node, awaited);
       if (resKind === "error") return;
       if (resKind === "success") {
-        pushStep("res.send", "response_send", "client", lineOf(sf, node), inCatchTry, scopeId, parallelGroup);
+        pushStep("res.send", "response_send", "client", lineOf(sf, node), inCatchTry, scopeId, parallelGroup, undefined, findDepSteps(node));
         ws.responseSent = true;
         return;
       }
       const fn = callNameOf(node.expression);
-      const cls = classifyCall(fn, node, awaited);
+      const cls = classifyCall(fn, node, awaited, ctx.messagingNames);
       if (cls.op === "cache_del" || cls.op === "cache_read" || cls.op === "async_enqueue") {
-        pushStep(fn, cls.op, cls.lane, lineOf(sf, node), inCatchTry, scopeId, parallelGroup);
+        annotateStep(pushStep(fn, cls.op, cls.lane, lineOf(sf, node), inCatchTry, scopeId, parallelGroup), node, cls.op);
         return;
       }
       if (cls.op === "span") {
