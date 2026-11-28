@@ -82,6 +82,20 @@ bun install
 bun run check
 ```
 
+The published CLI runs on Bun only. Under Node, `bin/repospec.mjs` exits with code 1 and prints `repospec requires Bun >= 1.2 …`.
+
+### Which build am I running?
+
+`repospec --version` prints the version and the folder it was loaded from, for example `repospec v5.0.38 (/path/to/node_modules/repospec)`. Each `repospec.sqlite` also records this version: `SELECT value FROM meta WHERE key = 'generatorVersion'`.
+
+If the version is older than `npm view repospec version`:
+
+- `bunx repospec` uses a `repospec` found in the current project's `node_modules`, or a global install (`bun add -g`), before it downloads anything. The path in `--version` shows which copy ran. Update or remove that copy.
+- Ask for an exact version to skip cached registry metadata: `bunx repospec@5.0.38 --version`.
+- Clear Bun's package cache and try again: `bun pm cache rm`, then `bunx repospec@latest --version`.
+
+`bunx` has no `--force` flag. Run `bun x --help` to see the flags it supports.
+
 ### Core CLI Workflows
 
 ```bash

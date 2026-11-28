@@ -1,6 +1,6 @@
 {
   "name": "repospec",
-  "version": "5.0.1",
+  "version": "5.0.38",
   "type": "module",
   "description": "Deterministic canonical RepoSpec IR (OpenAPI for architecture, tests, CI, IaC, governance, and code-quality rules) with SQLite graph index and interactive visual studio.",
   "license": "MIT",
@@ -109,6 +109,6 @@
     "featlock": "^0.1.0",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
-    "veristack": "^0.1.19"
+    "veristack": "^0.1.23"
   }
 }
