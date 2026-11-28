@@ -22,7 +22,8 @@ import {
   computeLdfiMinimalCutSets,
   detectDerivedStateSyncHazards,
   detectGunawiResilienceHazards,
-} from "./resilienceAndLdfi.ts";
+  localModuleReader,
+} from "./resilience/index.ts";
 import type { FlowLanguagePlugin, RawAsyncEndpoint, RawFieldEvent } from "./languageTypes.ts";
 import type {
   AsyncHandoff,
@@ -110,6 +111,7 @@ export function extractFlowBundle(
   const stateMachines: ExtractedStateMachine[] = [];
   const extraAsyncEndpoints: RawAsyncEndpoint[] = [];
   const gunawiHazards: FlowHazard[] = [];
+  const moduleTexts = new Map<string, string | null>();
 
   for (const rel of relFiles) {
     const ext = path.extname(rel).toLowerCase();
@@ -133,7 +135,7 @@ export function extractFlowBundle(
       if (pl.extractStateMachines) stateMachines.push(...pl.extractStateMachines(fileCtx));
       if (pl.extractAsyncEndpoints) extraAsyncEndpoints.push(...pl.extractAsyncEndpoints(fileCtx));
     }
-    gunawiHazards.push(...detectGunawiResilienceHazards(rel, text));
+    gunawiHazards.push(...detectGunawiResilienceHazards(rel, text, localModuleReader(repoDir, rel, moduleTexts)));
   }
 
   workFlows.sort(
