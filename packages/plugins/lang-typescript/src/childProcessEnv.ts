@@ -7,7 +7,7 @@ const CHILD_PROCESS_CALLS = new Set([
 const BUN_SPAWN_CALLS = new Set(["Bun.spawn", "Bun.spawnSync"]);
 const SCRIPT_PATH = /\.[cm]?[jt]sx?$/;
 const SUPPORT_FILE =
-  /(?:^|\/)(?:tests?|__tests__|test-utils|test-support|testing|fixtures|mocks)\/|(?:^|\/)[^/]*setup[^/]*$|(?:^|\/)(?:vitest|jest|playwright)\.config\.|\.(?:test|spec|fixture)\.[cm]?[jt]sx?$/i;
+  /(?:^|\/)[^/]*e2e[^/]*(?:\/|$)|(?:^|\/)(?:tests?|__tests__|test-utils|test-support|testing|fixtures|mocks)\/|(?:^|\/)[^/]*setup[^/]*$|(?:^|\/)(?:vitest|jest|playwright)\.config\.|\.(?:test|spec|fixture)\.[cm]?[jt]sx?$/i;
 
 export interface ProvidedEnvKey {
   name: string;
@@ -96,8 +96,7 @@ function childScopes(call: ts.CallExpression, rel: string, fileSet: ReadonlySet<
       if (fileSet.has(candidate)) resolved.add(candidate);
     }
   }
-  if (resolved.size > 0) return [...resolved].sort();
-  return [dir === "." ? rel : `${dir}/`];
+  return [...resolved].sort();
 }
 
 export function childProcessEnv(
@@ -105,8 +104,8 @@ export function childProcessEnv(
   sf: ts.SourceFile,
   rel: string,
   fileSet: ReadonlySet<string>,
-): { keys: ProvidedEnvKey[]; scopes: string[] } {
-  if (!isChildProcessCall(call, sf)) return { keys: [], scopes: [] };
+): { keys: ProvidedEnvKey[]; childFiles: string[] } {
+  if (!isChildProcessCall(call, sf)) return { keys: [], childFiles: [] };
   const keys = call.arguments.flatMap((arg) => (ts.isObjectLiteralExpression(arg) ? envOptionKeys(arg, sf) : []));
-  return keys.length > 0 ? { keys, scopes: childScopes(call, rel, fileSet) } : { keys: [], scopes: [] };
+  return keys.length > 0 ? { keys, childFiles: childScopes(call, rel, fileSet) } : { keys: [], childFiles: [] };
 }

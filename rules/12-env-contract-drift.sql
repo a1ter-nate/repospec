@@ -12,7 +12,7 @@ WITH declared AS (
   SELECT DISTINCT env_name FROM env_bindings WHERE source_kind NOT IN ('code_read', 'code_provided')
 ),
 provided AS (
-  SELECT env_name, file AS scope FROM env_bindings WHERE source_kind = 'code_provided'
+  SELECT env_name, file AS scope, line FROM env_bindings WHERE source_kind = 'code_provided'
 ),
 reads AS (
   SELECT env_name, MIN(file) AS sample_file, MIN(line) AS sample_line, GROUP_CONCAT(DISTINCT unit) AS units
@@ -21,7 +21,8 @@ reads AS (
     AND NOT EXISTS (
       SELECT 1 FROM provided p
       WHERE p.env_name = rd.env_name
-        AND (p.scope = rd.file OR (substr(p.scope, -1) = '/' AND substr(rd.file, 1, length(p.scope)) = p.scope))
+        AND p.scope = rd.file
+        AND p.line < rd.line
     )
     AND env_name NOT IN (
       'NODE_ENV', 'CI', 'PORT', 'HOST', 'HOME', 'PATH', 'PWD', 'TERM', 'USER', 'DEBUG', 'TZ',

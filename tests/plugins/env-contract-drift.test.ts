@@ -84,6 +84,23 @@ const E2E_SERVER = `export const port = process.env.ACME_E2E_PORT;
 const WEBHOOK = `export const webhookSecret = process.env.ACME_WEBHOOK_SECRET;
 `;
 
+const SECRET_CLEAR = `export const key = process.env.ACME_CLEARED_SECRET;
+process.env.ACME_CLEARED_SECRET = "";
+process.env.ACME_TOP_DEFAULT = "x";
+export function topDefault(): string | undefined {
+  return process.env.ACME_TOP_DEFAULT;
+}
+`;
+
+const MEDIA_ENCODER = `import { exec, spawn } from "node:child_process";
+spawn("ffmpeg", ["-i", "in.mp4"], { env: { ...process.env, ACME_PAY_SECRET: "p" } });
+exec("vite build", { env: { ...process.env, ACME_BUILD_FLAG: "1" } });
+`;
+
+const MEDIA_CONFIG = `export const pay = process.env.ACME_PAY_SECRET;
+export const build = process.env.ACME_BUILD_FLAG;
+`;
+
 const CHILD_SIBLING = `console.log(process.env.ACME_CHILD_SCOPED);
 `;
 
@@ -171,6 +188,9 @@ describe("sql:env-contract-drift declarations from CI, child-process env, writes
     writeFile(tmp, "tools/browser/server/start.ts", E2E_SERVER);
     writeFile(tmp, "src/webhook.ts", WEBHOOK);
     writeFile(tmp, "scripts/other.mjs", CHILD_SIBLING);
+    writeFile(tmp, "src/secretClear.ts", SECRET_CLEAR);
+    writeFile(tmp, "tools/media/encode.ts", MEDIA_ENCODER);
+    writeFile(tmp, "tools/media/config.ts", MEDIA_CONFIG);
     writeFile(tmp, ".github/workflows/keys.yml", KEY_LINES_WORKFLOW);
     writeFile(tmp, "scripts/tool.mjs", "console.log(process.env.ACME_TOOL_BIN);\n");
     writeFile(
@@ -252,10 +272,20 @@ describe("sql:env-contract-drift declarations from CI, child-process env, writes
     }
   });
 
-  test("child-process env covers only the resolved child script, or the spawning directory subtree", () => {
+  test("child-process env covers only the resolved child script", () => {
     expect(flagged.has("ACME_CHILD_SCOPED")).toBe(true);
     expect(flagged.has("ACME_WEBHOOK_SECRET")).toBe(true);
-    expect(flagged.has("ACME_E2E_PORT")).toBe(false);
+  });
+
+  test("env for a child that is not a resolvable script covers only the spawning file", () => {
+    for (const name of ["ACME_E2E_PORT", "ACME_PAY_SECRET", "ACME_BUILD_FLAG"]) {
+      expect(flagged.has(name)).toBe(true);
+    }
+  });
+
+  test("a same-file write covers only reads that come after it", () => {
+    expect(flagged.has("ACME_CLEARED_SECRET")).toBe(true);
+    expect(flagged.has("ACME_TOP_DEFAULT")).toBe(false);
   });
 
   test("operator-set proxy variables are still reported", () => {

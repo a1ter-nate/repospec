@@ -82,6 +82,30 @@ function objectAssignKeys(call: ts.CallExpression, sf: ts.SourceFile): ProvidedE
   });
 }
 
+interface PushOptions {
+  sourceKind?: EnvSourceKind;
+  scope?: string;
+  line?: number;
+}
+
+type PushEnv = (envName: string, pos: number, opts?: PushOptions) => void;
+
+function collectProvidedFromCall(
+  call: ts.CallExpression,
+  ctx: { sf: ts.SourceFile; rel: string; fileSet: ReadonlySet<string> },
+  pushEnv: PushEnv,
+): void {
+  const { sf, rel, fileSet } = ctx;
+  for (const name of githubEnvExportNames(call, sf)) pushEnv(name, call.getStart(sf), { sourceKind: "ci_config" });
+  for (const key of objectAssignKeys(call, sf)) pushEnv(key.name, key.pos.getStart(sf), { sourceKind: "code_provided" });
+  const child = childProcessEnv(call, sf, rel, fileSet);
+  for (const key of child.keys) {
+    const pos = key.pos.getStart(sf);
+    for (const childFile of child.childFiles) pushEnv(key.name, pos, { sourceKind: "code_provided", scope: childFile, line: 0 });
+    if (child.childFiles.length === 0) pushEnv(key.name, pos, { sourceKind: "code_provided" });
+  }
+}
+
 export function collectTsEnvRead(params: {
   node: ts.Node;
   sf: ts.SourceFile;
@@ -95,14 +119,14 @@ export function collectTsEnvRead(params: {
   if (isTest) return;
   const isSupport = isEnvSupportFile(rel);
 
-  const pushEnv = (envName: string, pos: number, sourceKind: EnvSourceKind = "code_read", scope: string = rel): void => {
+  const pushEnv: PushEnv = (envName, pos, opts = {}) => {
     if (!/^[A-Z][A-Z0-9_]{2,}$/.test(envName)) return;
     ast.envBindings.push({
       envName,
-      sourceKind,
+      sourceKind: opts.sourceKind ?? "code_read",
       unit: unitName,
-      file: scope,
-      line: sf.getLineAndCharacterOfPosition(pos).line + 1,
+      file: opts.scope ?? rel,
+      line: opts.line ?? sf.getLineAndCharacterOfPosition(pos).line + 1,
       isSecret: isSecretEnvName(envName),
     });
   };
@@ -111,18 +135,11 @@ export function collectTsEnvRead(params: {
     if (envObj.getText(sf) === "import.meta.env" && VITE_BUILTIN_ENV.has(envName)) return;
     const role = envAccessRole(access);
     if (role === "read") pushEnv(envName, access.getStart(sf));
-    else if (role === "write" && !isSupport) pushEnv(envName, access.getStart(sf), "code_provided");
+    else if (role === "write" && !isSupport) pushEnv(envName, access.getStart(sf), { sourceKind: "code_provided" });
   };
 
   if (ts.isCallExpression(node)) {
-    if (isSupport) return;
-    const pos = node.getStart(sf);
-    for (const name of githubEnvExportNames(node, sf)) pushEnv(name, pos, "ci_config");
-    for (const key of objectAssignKeys(node, sf)) pushEnv(key.name, key.pos.getStart(sf), "code_provided");
-    const child = childProcessEnv(node, sf, rel, fileSet);
-    for (const key of child.keys) {
-      for (const scope of child.scopes) pushEnv(key.name, key.pos.getStart(sf), "code_provided", scope);
-    }
+    if (!isSupport) collectProvidedFromCall(node, { sf, rel, fileSet }, pushEnv);
     return;
   }
 
