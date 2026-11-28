@@ -241,3 +241,199 @@ describe(RULE_ID, () => {
     },
   );
 });
+
+type DeclaredCase = {
+  label: string;
+  leaf: string;
+  owner: string;
+  partner: string;
+  leafImports?: readonly string[];
+  bystanders?: number;
+};
+
+const ROOT_EXEMPT: readonly DeclaredCase[] = [
+  {
+    label: "src/util with a declared business domain",
+    leaf: "src/util/auditTrailContext.ts",
+    owner: "operations",
+    partner: "billing",
+  },
+  ...[
+    "utils",
+    "helpers",
+    "shared",
+    "common",
+    "lib",
+    "infra",
+    "telemetry",
+    "tracing",
+    "observability",
+    "logging",
+  ].map((folder, i): DeclaredCase => ({
+    label: `src/${folder}`,
+    leaf: `src/${folder}/kit.ts`,
+    owner: `owner${i}`,
+    partner: `partner${i}`,
+  })),
+  {
+    label: "functions/util",
+    leaf: "functions/util/kit.ts",
+    owner: "ownerfn",
+    partner: "partnerfn",
+  },
+  { label: "app/util", leaf: "app/util/kit.ts", owner: "ownerapp", partner: "partnerapp" },
+  { label: "lib/util", leaf: "lib/util/kit.ts", owner: "ownerlib", partner: "partnerlib" },
+  {
+    label: "util at the unit root",
+    leaf: "util/kit.ts",
+    owner: "ownerroot",
+    partner: "partnerroot",
+  },
+  {
+    label: "src/util inside a package unit",
+    leaf: "packages/core/src/util/kit.ts",
+    owner: "ownerpkg",
+    partner: "partnerpkg",
+  },
+];
+
+const ROOT_FIRES: readonly DeclaredCase[] = [
+  {
+    label: "a util folder inside a domain folder",
+    leaf: "src/billing/util/auditTrailContext.ts",
+    owner: "billingutil",
+    partner: "support",
+  },
+  {
+    label: "a helpers folder inside a feature folder",
+    leaf: "src/features/billing/helpers/kit.ts",
+    owner: "featurehelpers",
+    partner: "shipping",
+  },
+  {
+    label: "a shared folder inside a library",
+    leaf: "libs/account/src/lib/shared/kit.ts",
+    owner: "libshared",
+    partner: "ledger",
+  },
+  {
+    label: "a file nested below a root util folder",
+    leaf: "src/util/audit/kit.ts",
+    owner: "nestedutil",
+    partner: "refunds",
+  },
+  {
+    label: "a root folder that is not an infra name",
+    leaf: "src/models/kit.ts",
+    owner: "models",
+    partner: "catalog",
+  },
+];
+
+const ROOT_GUARDS: readonly DeclaredCase[] = [
+  {
+    label: "root util leaf that imports another domain",
+    leaf: "src/common/linked.ts",
+    owner: "linkedowner",
+    partner: "linkedpartner",
+    leafImports: ["src/domains/elsewhere/core.ts"],
+  },
+  {
+    label: "root util leaf used by exactly two domains",
+    leaf: "src/shared/pair.ts",
+    owner: "pairowner",
+    partner: "pairpartner",
+    bystanders: 1,
+  },
+];
+
+function addDeclaredCase(
+  modules: Module[],
+  owned: Map<string, string[]>,
+  c: DeclaredCase,
+  i: number,
+): void {
+  const own = (domain: string, p: string) => owned.set(domain, [...(owned.get(domain) ?? []), p]);
+  const ownerDir = `src/domains/${c.owner}`;
+  const partnerDir = `src/domains/${c.partner}`;
+  own(c.owner, c.leaf);
+  own(c.owner, ownerDir);
+  own(c.partner, partnerDir);
+  modules.push({ file: c.leaf, imports: c.leafImports ?? [] });
+  modules.push({ file: `${partnerDir}/useA${i}.ts`, imports: [c.leaf] });
+  modules.push({ file: `${partnerDir}/useB${i}.ts`, imports: [c.leaf] });
+  modules.push({ file: `${partnerDir}/coreA${i}.ts`, imports: [] });
+  modules.push({ file: `${partnerDir}/coreB${i}.ts`, imports: [] });
+  modules.push({
+    file: `${ownerDir}/calls${i}.ts`,
+    imports: [`${partnerDir}/coreA${i}.ts`, `${partnerDir}/coreB${i}.ts`],
+  });
+  for (const bystander of ["kiosk", "lobby"].slice(0, c.bystanders ?? 2)) {
+    modules.push({ file: `src/domains/${bystander}/probe${i}.ts`, imports: [c.leaf] });
+  }
+}
+
+describe(`${RULE_ID} with declared domains`, () => {
+  let tmp = "";
+  let subjects = new Set<string>();
+
+  beforeAll(async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "repospec-bidir-declared-"));
+    const modules: Module[] = [{ file: "src/domains/elsewhere/core.ts", imports: [] }];
+    const owned = new Map<string, string[]>([
+      ["kiosk", ["src/domains/kiosk"]],
+      ["lobby", ["src/domains/lobby"]],
+      ["elsewhere", ["src/domains/elsewhere"]],
+    ]);
+    for (const [i, c] of [...ROOT_EXEMPT, ...ROOT_FIRES, ...ROOT_GUARDS].entries())
+      addDeclaredCase(modules, owned, c, i);
+    writeFile(
+      tmp,
+      "package.json",
+      JSON.stringify({ name: "bidir-declared", version: "1.0.0", type: "module" }),
+    );
+    writeFile(
+      tmp,
+      "packages/core/package.json",
+      JSON.stringify({ name: "@declared/core", version: "1.0.0", type: "module" }),
+    );
+    const domains = [...owned.entries()].map(([id, ownedPaths]) => ({ id, ownedPaths }));
+    writeFile(tmp, "tools/domains.json", JSON.stringify({ domains }));
+    for (const mod of modules) writeFile(tmp, mod.file, source(mod));
+    const res = await scanRepo(tmp, { dbPath: path.join(tmp, ".out/spec.sqlite") });
+    const db = new Database(res.dbPath, { readonly: true });
+    try {
+      const rows = db
+        .query("SELECT subject FROM invariant_evidence WHERE rule_id = ?")
+        .all(RULE_ID) as Array<{ subject: string }>;
+      subjects = new Set(rows.map((r) => r.subject));
+    } finally {
+      db.close();
+    }
+  });
+
+  afterAll(() => {
+    if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test.each(ROOT_EXEMPT.map((c) => [c.label, subjectOf(c.owner, c.partner)]))(
+    "does not report a cycle that only exists through a root-level shared folder: %s",
+    (_label, subject) => {
+      expect(subjects.has(subject)).toBe(false);
+    },
+  );
+
+  test.each(ROOT_FIRES.map((c) => [c.label, subjectOf(c.owner, c.partner)]))(
+    "reports a cycle through %s",
+    (_label, subject) => {
+      expect(subjects.has(subject)).toBe(true);
+    },
+  );
+
+  test.each(ROOT_GUARDS.map((c) => [c.label, subjectOf(c.owner, c.partner)]))(
+    "keeps the cycle for a %s",
+    (_label, subject) => {
+      expect(subjects.has(subject)).toBe(true);
+    },
+  );
+});

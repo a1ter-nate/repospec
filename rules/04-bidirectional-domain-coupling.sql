@@ -25,10 +25,32 @@ cross_fan_out AS (
   FROM cross_imports
   GROUP BY from_file
 ),
+unit_rel_files AS (
+  SELECT
+    f.file,
+    CASE WHEN COALESCE(u.dir, '.') IN ('.', '') THEN f.file ELSE SUBSTR(f.file, LENGTH(u.dir) + 2) END AS unit_rel
+  FROM v_prod_files f
+  LEFT JOIN units u ON u.name = f.unit
+),
+root_folder_files AS (
+  SELECT file, unit_rel AS rel FROM unit_rel_files
+  UNION ALL
+  SELECT file, SUBSTR(unit_rel, INSTR(unit_rel, '/') + 1) AS rel
+  FROM unit_rel_files
+  WHERE SUBSTR(unit_rel, 1, INSTR(unit_rel, '/')) IN ('src/', 'functions/', 'app/', 'lib/')
+),
 infra_files AS (
   SELECT f.file
   FROM v_prod_files f
   WHERE f.domain_area IN ('helper', 'infra', 'logging', 'observability', 'telemetry', 'tracing')
+  UNION
+  SELECT r.file
+  FROM root_folder_files r
+  WHERE INSTR(r.rel, '/') > 0
+    AND INSTR(SUBSTR(r.rel, INSTR(r.rel, '/') + 1), '/') = 0
+    AND LOWER(SUBSTR(r.rel, 1, INSTR(r.rel, '/') - 1)) IN (
+      'util', 'utils', 'helpers', 'shared', 'common', 'lib', 'infra', 'telemetry', 'tracing', 'observability', 'logging'
+    )
 ),
 shared_leaves AS (
   SELECT ci.to_file
