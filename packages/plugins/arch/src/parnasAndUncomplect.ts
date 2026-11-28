@@ -2,9 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ExtractorPlugin, FactRecord, GraphFragment, MetricRecord, RepoContext, UnitDescriptor } from "@repospec/plugin";
 import { isExcludedCodePath } from "@repospec/plugin";
+import { internalSpecifierMatcher, leakedTypeSource, type InternalSpecifier } from "./leakSource.ts";
 
 const EXTRACTOR_ID = "arch.parnas-uncomplect.v1";
-const TEST_RE = /(?:__tests__|\.test\.|\.spec\.|\/tests?\/|_tests?\.rs$|Tests?\.cs$|fixtures\/)/i;
+const TEST_RE = /(?:__tests__|\.test\.|\.spec\.|(?:^|\/)tests?\/|_tests?\.rs$|Tests?\.cs$|fixtures\/)/i;
 const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|rs|py|cs)$/;
 const PROJECTION_PATH_RE = /(?:^|\/)(?:to-[a-z0-9_-]+|presenter[a-z0-9_-]*|projection[a-z0-9_-]*|view-?model[a-z0-9_-]*|serializer[a-z0-9_-]*|formatters?)\.[a-z]+$/i;
 const PERSISTENCE_PATH_RE = /(?:^|\/)(?:dao|repo|repository|repositories|store|storage|db|database|persistence|prisma|sql|clients?|adapters?|integrations?|infra|indexdb)\b/i;
@@ -126,8 +127,9 @@ function scanSingleFile(params: {
   extendsMap: Map<string, { parent: string; file: string; line: number; unit: string }>;
   unitLibs: Map<string, Map<string, { file: string; line: number }>>;
   retiring: readonly RetiringRule[];
+  isInternal: InternalSpecifier;
 }): void {
-  const { rel, unit, text, lines, isTest, facts, shapes, extendsMap, unitLibs, retiring } = params;
+  const { rel, unit, text, lines, isTest, facts, shapes, extendsMap, unitLibs, retiring, isInternal } = params;
 
   for (let i = 0; i < lines.length; i += 1) {
     const ln = lines[i] ?? "";
@@ -161,7 +163,7 @@ function scanSingleFile(params: {
             unit,
             symbol: leakMatch[1],
             severity: "warn",
-            payload: { leakedType: leakMatch[1], snippet: trimmed.slice(0, 120) },
+            payload: { leakedType: leakMatch[1], sourcePkg: leakedTypeSource(text, leakMatch[1], isInternal), snippet: trimmed.slice(0, 120) },
           });
         }
       }
@@ -284,6 +286,11 @@ export const parnasUncomplectExtractor: ExtractorPlugin = {
   async extract(ctx: RepoContext): Promise<GraphFragment> {
     const facts: FactRecord[] = [];
     const sortedUnits = [...ctx.units].sort((a, b) => b.dir.length - a.dir.length);
+    const isInternal = internalSpecifierMatcher(
+      ctx.rootDir,
+      ctx.units.map((u) => u.name),
+      ctx.units.map((u) => u.dir),
+    );
     const retiring = loadRetiringConfig(ctx.rootDir);
     const shapes: ExtractedShape[] = [];
     const extendsMap = new Map<string, { parent: string; file: string; line: number; unit: string }>();
@@ -312,6 +319,7 @@ export const parnasUncomplectExtractor: ExtractorPlugin = {
         extendsMap,
         unitLibs,
         retiring,
+        isInternal,
       });
     }
 

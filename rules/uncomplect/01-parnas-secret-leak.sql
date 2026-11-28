@@ -11,10 +11,23 @@
 -- @applicability: SELECT CASE WHEN (SELECT COUNT(*) FROM files WHERE is_test = 0) = 0 THEN 'No production files indexed' ELSE NULL END
 
 SELECT
-  COALESCE(symbol, key) AS subject,
-  'This file exposes the internal type "' || COALESCE(symbol, '') || '" in its public API, coupling callers to a specific storage or vendor library.' AS detail,
-  file,
-  line
-FROM facts
-WHERE kind = 'secret_leak'
-ORDER BY file ASC, line ASC;
+  COALESCE(x.symbol, x.key) AS subject,
+  'This file exposes the internal type "' || COALESCE(x.symbol, '') || '" in its public API, coupling callers to a specific storage or vendor library.' AS detail,
+  x.file,
+  x.line
+FROM facts x
+JOIN v_prod_files f ON f.file = x.file
+WHERE x.kind = 'secret_leak'
+  AND NOT (
+    json_extract(x.payload_json, '$.sourcePkg') IS NOT NULL
+    AND (
+      '/' || x.file GLOB '*/vendors/*'
+      OR '/' || x.file GLOB '*/gateways/*'
+      OR '/' || x.file GLOB '*/sdk/*'
+      OR x.file GLOB '*?Client.*'
+      OR x.file GLOB '*?Adapter.*'
+      OR x.file GLOB '*?Gateway.*'
+      OR x.file GLOB '*?Sdk.*'
+    )
+  )
+ORDER BY x.file ASC, x.line ASC;
