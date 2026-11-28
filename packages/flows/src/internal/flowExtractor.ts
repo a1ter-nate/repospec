@@ -22,7 +22,7 @@ import {
   computeLdfiMinimalCutSets,
   detectDerivedStateSyncHazards,
   detectGunawiResilienceHazards,
-} from "./resilienceAndLdfi.ts";
+} from "./resilience/index.ts";
 import type { FlowLanguagePlugin, RawAsyncEndpoint, RawFieldEvent } from "./languageTypes.ts";
 import type {
   AsyncHandoff,
