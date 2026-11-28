@@ -106,6 +106,7 @@ export const perfExtractorPlugin: ExtractorPlugin = {
           summary: f.summary,
           swapTo: f.swapTo,
           helperRef: f.helperRef,
+          hotspotSignal: f.hotspotSignal ?? null,
         },
       });
     }

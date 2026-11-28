@@ -31,7 +31,10 @@ export interface PerfAntiPatternFinding {
   readonly summary: string;
   readonly swapTo: string;
   readonly helperRef: string;
+  readonly hotspotSignal?: HotspotSignal;
 }
+
+export type HotspotSignal = "io" | "input" | "structural" | "bounded" | "unranked" | "tooling";
 
 export interface ComplexityProfile {
   readonly file: string;
