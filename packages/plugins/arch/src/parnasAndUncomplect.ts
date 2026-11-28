@@ -286,7 +286,11 @@ export const parnasUncomplectExtractor: ExtractorPlugin = {
   async extract(ctx: RepoContext): Promise<GraphFragment> {
     const facts: FactRecord[] = [];
     const sortedUnits = [...ctx.units].sort((a, b) => b.dir.length - a.dir.length);
-    const isInternal = internalSpecifierMatcher(ctx.rootDir, ctx.units.map((u) => u.name));
+    const isInternal = internalSpecifierMatcher(
+      ctx.rootDir,
+      ctx.units.map((u) => u.name),
+      ctx.units.map((u) => u.dir),
+    );
     const retiring = loadRetiringConfig(ctx.rootDir);
     const shapes: ExtractedShape[] = [];
     const extendsMap = new Map<string, { parent: string; file: string; line: number; unit: string }>();

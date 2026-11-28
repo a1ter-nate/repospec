@@ -19,7 +19,15 @@ FROM facts x
 JOIN v_prod_files f ON f.file = x.file
 WHERE x.kind = 'secret_leak'
   AND NOT (
-    f.canonical_layer = 'integration'
-    AND json_extract(x.payload_json, '$.sourcePkg') IS NOT NULL
+    json_extract(x.payload_json, '$.sourcePkg') IS NOT NULL
+    AND (
+      '/' || x.file GLOB '*/vendors/*'
+      OR '/' || x.file GLOB '*/gateways/*'
+      OR '/' || x.file GLOB '*/sdk/*'
+      OR x.file GLOB '*?Client.*'
+      OR x.file GLOB '*?Adapter.*'
+      OR x.file GLOB '*?Gateway.*'
+      OR x.file GLOB '*?Sdk.*'
+    )
   )
 ORDER BY x.file ASC, x.line ASC;

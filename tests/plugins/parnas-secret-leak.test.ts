@@ -17,30 +17,69 @@ const FIXTURES: Record<string, string> = {
     type: "module",
   }),
   "packages/db/src/index.ts": "export type AxiosResponse = { status: number };\n",
-  "src/gateways/paymentGateway.ts": `import type Stripe from "stripe";
+  "src/gateways/payments.ts": `import type Stripe from "stripe";
 export function readLabel(entry: Stripe.Customer): string {
   return entry.email ?? "";
 }
 `,
-  "src/providers/pgProvider.ts": `import { Pool as PgPool } from "pg";
+  "src/gateways/pgPool.ts": `import { Pool as PgPool } from "pg";
 export function openPool(): PgPool {
   return new PgPool();
 }
 `,
-  "src/providers/deepImport.ts": `import type { AxiosResponse } from "axios/index";
+  "src/sdk/deepImport.ts": `import type { AxiosResponse } from "axios/index";
 export function unwrap(res: AxiosResponse): AxiosResponse {
   return res;
 }
 `,
-  "src/providers/requireProvider.ts": `const { Octokit } = require("@octokit/rest");
+  "src/vendors/ghRest.ts": `const { Octokit } = require("@octokit/rest");
 export function makeClient(): Octokit {
   return new Octokit();
 }
 `,
-  "src/billing/invoiceService.ts": `import { z } from "zod";
+  "src/billing/invoiceService.ts": `import { Firestore } from "@acme/docstore";
 export function loadInvoices2(db: Firestore): Firestore {
-  void z;
   return db;
+}
+`,
+  "src/providers/ApiProvider.tsx": `import type { AxiosResponse } from "axios";
+export function lastBody(res: AxiosResponse): AxiosResponse {
+  return res;
+}
+`,
+  "src/adapters/rowsStore.ts": `import { Firestore } from "@acme/docstore";
+export function openRows(db: Firestore): Firestore {
+  return db;
+}
+`,
+  "src/clients/http.ts": `import type { AxiosResponse } from "axios";
+export function lastStatus(res: AxiosResponse): number {
+  return res.status;
+}
+`,
+  "src/integrations/mailer.ts": `import type { AxiosResponse } from "axios";
+export function mailReply(res: AxiosResponse): AxiosResponse {
+  return res;
+}
+`,
+  "src/billing/ledgerClient.ts": `import type Stripe from "stripe";
+export function clientLabel(entry: Stripe.Customer): string {
+  return entry.email ?? "";
+}
+`,
+  "src/billing/ledgerAdapter.ts": `import type Stripe from "stripe";
+export function adapterLabel(entry: Stripe.Customer): string {
+  return entry.email ?? "";
+}
+`,
+  "src/billing/ledgerGateway.ts": `import type Stripe from "stripe";
+export function gatewayLabel(entry: Stripe.Customer): string {
+  return entry.email ?? "";
+}
+`,
+  "src/billing/ledgerSdk.ts": `import type Stripe from "stripe";
+export function sdkLabel(entry: Stripe.Customer): string {
+  return entry.email ?? "";
 }
 `,
   "src/billing/stripeSync.ts": `import Stripe from "stripe";
@@ -49,7 +88,7 @@ export function pullLedger(db: Firestore, client: Stripe): Firestore {
   return db;
 }
 `,
-  "src/providers/apiProvider.ts": `import { useState } from "react";
+  "src/providers/reactProvider.ts": `import { useState } from "react";
 export function lastReply(res: AxiosResponse): AxiosResponse {
   void useState;
   return res;
@@ -125,9 +164,13 @@ export function rowsPool(): PgPool {
 };
 
 const FIRES: ReadonlyArray<[string, string]> = [
-  ["adapter importing zod", "src/billing/invoiceService.ts"],
-  ["adapter importing another vendor", "src/billing/stripeSync.ts"],
-  ["provider importing react", "src/providers/apiProvider.ts"],
+  ["billing service importing the leaked type from its package", "src/billing/invoiceService.ts"],
+  [
+    "provider component importing the leaked type from its package",
+    "src/providers/ApiProvider.tsx",
+  ],
+  ["billing module importing another vendor", "src/billing/stripeSync.ts"],
+  ["provider importing react", "src/providers/reactProvider.ts"],
   ["gateway importing uuid", "src/gateways/orderGateway.ts"],
   ["adapter with no package import", "src/providers/plainProvider.ts"],
   ["relative import", "src/gateways/relativeGateway.ts"],
@@ -142,10 +185,14 @@ const FIRES: ReadonlyArray<[string, string]> = [
 ];
 
 const EXEMPT: ReadonlyArray<[string, string]> = [
-  ["adapter importing the leaked vendor type", "src/gateways/paymentGateway.ts"],
-  ["aliased named import", "src/providers/pgProvider.ts"],
-  ["vendor subpath import", "src/providers/deepImport.ts"],
-  ["require binding", "src/providers/requireProvider.ts"],
+  ["gateways folder with an aliased named import", "src/gateways/pgPool.ts"],
+  ["vendors folder with a require binding", "src/vendors/ghRest.ts"],
+  ["gateways folder", "src/gateways/payments.ts"],
+  ["sdk folder with a vendor subpath import", "src/sdk/deepImport.ts"],
+  ["Client stem", "src/billing/ledgerClient.ts"],
+  ["Adapter stem", "src/billing/ledgerAdapter.ts"],
+  ["Gateway stem", "src/billing/ledgerGateway.ts"],
+  ["Sdk stem", "src/billing/ledgerSdk.ts"],
   ["top-level scripts", "scripts/rebuild/dbClient.ts"],
   ["top-level tools", "tools/audit/dump.ts"],
   ["top-level tests", "tests/e2e/support/checks.ts"],
@@ -194,6 +241,14 @@ describe(RULE_ID, () => {
   test.each(EXEMPT)("does not flag: %s", (_label, file) => {
     expect(flagged.has(file)).toBe(false);
   });
+
+  test.each(["src/adapters/rowsStore.ts", "src/clients/http.ts", "src/integrations/mailer.ts"])(
+    "the extractor already skips adapter folders: %s",
+    (file) => {
+      expect(leakFactFiles.has(file)).toBe(false);
+      expect(flagged.has(file)).toBe(false);
+    },
+  );
 
   test("treats a top-level tests folder as test code in the extractor", () => {
     expect(leakFactFiles.has("tests/e2e/support/checks.ts")).toBe(false);
