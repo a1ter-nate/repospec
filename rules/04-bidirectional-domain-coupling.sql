@@ -25,37 +25,10 @@ cross_fan_out AS (
   FROM cross_imports
   GROUP BY from_file
 ),
-split_files AS (
-  SELECT
-    f.file,
-    f.is_barrel,
-    RTRIM(f.file, REPLACE(f.file, '/', '')) AS dir,
-    SUBSTR(f.file, LENGTH(RTRIM(f.file, REPLACE(f.file, '/', ''))) + 1) AS base_cs
-  FROM v_prod_files f
-  WHERE f.domain_area IS NOT NULL
-),
-named_files AS (
-  SELECT
-    s.file,
-    s.is_barrel,
-    LOWER(s.base_cs) AS base,
-    CASE WHEN INSTR(s.base_cs, '.') > 0 THEN SUBSTR(s.base_cs, 1, INSTR(s.base_cs, '.') - 1) ELSE s.base_cs END AS stem_cs,
-    LOWER(SUBSTR(RTRIM(s.dir, '/'), LENGTH(RTRIM(RTRIM(s.dir, '/'), REPLACE(RTRIM(s.dir, '/'), '/', ''))) + 1)) AS parent
-  FROM split_files s
-),
 infra_files AS (
-  SELECT n.file
-  FROM named_files n
-  WHERE NOT (n.is_barrel = 1 OR n.base LIKE 'index.%')
-    AND (
-      n.parent IN ('util', 'utils', 'helpers', 'shared', 'common', 'infra', 'telemetry', 'tracing', 'logging', 'observability')
-      OR LOWER(n.stem_cs) IN ('util', 'utils', 'helper', 'helpers', 'logger', 'logging', 'telemetry', 'tracing', 'tracer', 'span', 'metrics')
-      OR n.stem_cs GLOB '*?Util' OR n.stem_cs GLOB '*?Utils' OR n.stem_cs GLOB '*?Helpers'
-      OR n.stem_cs GLOB '*?Logger' OR n.stem_cs GLOB '*?Logging' OR n.stem_cs GLOB '*?Telemetry'
-      OR n.stem_cs GLOB '*?Tracing' OR n.stem_cs GLOB '*?Tracer' OR n.stem_cs GLOB '*?Span'
-      OR n.stem_cs GLOB '*?Metrics'
-      OR n.base LIKE '%.util.%' OR n.base LIKE '%.helper.%'
-    )
+  SELECT f.file
+  FROM v_prod_files f
+  WHERE f.domain_area IN ('helper', 'infra', 'logging', 'observability', 'telemetry', 'tracing')
 ),
 shared_leaves AS (
   SELECT ci.to_file
