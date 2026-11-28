@@ -1,4 +1,4 @@
-import { maskSource } from "./sourceMask.ts";
+import { maskSourceCode } from "./sourceMask.ts";
 
 export interface ScannedSource {
   readonly raw: string;
@@ -38,7 +38,7 @@ function matchBrackets(code: string): Int32Array {
 }
 
 export function scanSource(relFile: string, text: string): ScannedSource {
-  const { code, prose } = maskSource(text, /\.rs$/i.test(relFile));
+  const { code, prose } = maskSourceCode(text, /\.rs$/i.test(relFile));
   const starts = buildLineStarts(text);
   const matches = matchBrackets(code);
   return {
@@ -66,7 +66,7 @@ export interface CodeSpan {
   end: number;
 }
 
-const FUNCTION_HEAD_RE = /\b(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)?\s*\(|([A-Za-z_$][\w$]*)\s*[:=]\s*(?:async\s+)?(?:function\b[^(]*)?\(|\b([A-Za-z_$][\w$]*)\s*\([^()]*\)\s*(?::[^{;=]*)?\{|\bfn\s+([A-Za-z_]\w*)/g;
+const FUNCTION_HEAD_RE = /\b(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)?\s*\(|([A-Za-z_$][\w$]*)\s*[:=]\s*(?:async\s+)?(?:function\b[^(]{0,200})?\(|\b([A-Za-z_$][\w$]*)\s*\([^()]{0,400}\)\s*(?::[^{;=]{0,200})?\{|\bfn\s+([A-Za-z_]\w*)/g;
 
 export interface FunctionSpan extends CodeSpan {
   name: string;
@@ -80,13 +80,23 @@ function bodyOpenAfterHead(src: ScannedSource, headEnd: number, rustFn: boolean)
     const semi = code.indexOf(";", headEnd);
     return open >= 0 && (semi < 0 || open < semi) ? open : -1;
   }
-  const paramsClose = src.closeOf(headEnd);
-  if (paramsClose < 0) return -1;
-  const tail = /^\s*(?::\s*[^{;=]{0,200}?)?(?:=>\s*)?\{/.exec(code.slice(paramsClose + 1, paramsClose + 260));
-  return tail ? paramsClose + tail[0].length : -1;
+  const paramsEnd = src.closeOf(headEnd);
+  if (paramsEnd < 0) return -1;
+  const tail = /^\s*(?::\s*[^{;=]{0,200}?)?(?:=>\s*)?\{/.exec(code.slice(paramsEnd + 1, paramsEnd + 260));
+  return tail ? paramsEnd + tail[0].length : -1;
 }
 
+const SPAN_CACHE = new WeakMap<ScannedSource, FunctionSpan[]>();
+
 export function functionSpans(src: ScannedSource): FunctionSpan[] {
+  const cached = SPAN_CACHE.get(src);
+  if (cached) return cached;
+  const spans = computeFunctionSpans(src);
+  SPAN_CACHE.set(src, spans);
+  return spans;
+}
+
+function computeFunctionSpans(src: ScannedSource): FunctionSpan[] {
   const spans: FunctionSpan[] = [];
   const keywords = new Set(["if", "for", "while", "switch", "catch", "return", "await", "typeof", "new"]);
   for (const m of src.code.matchAll(FUNCTION_HEAD_RE)) {

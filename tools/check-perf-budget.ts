@@ -4,6 +4,47 @@ import path from "node:path";
 import { mergeFragments } from "@repospec/core";
 import type { GraphFragment, SpecEdge, SpecNode } from "@repospec/plugin";
 import { extractFileCallGraph } from "@repospec/plugin-studio";
+import { analyzeRepoFlows } from "@repospec/flows";
+
+const RESILIENCE_BUDGET_MS = 500;
+const RESILIENCE_SIZE = 290_000;
+
+function resilienceAdversarialInputs(): Array<[string, string]> {
+  const n = RESILIENCE_SIZE;
+  return [
+    ["unterminated return-type annotations", "a(b): ".repeat(n / 6)],
+    ["import keywords without from", "import a b c d e f g\n".repeat(n / 21)],
+    ["BEGIN statements without COMMIT", "await c.query('BEGIN'); fetch(1);\n".repeat(n / 35)],
+    ["deeply nested retry loops", `${"for (let attempt = 0; attempt < 3; attempt++) {\n".repeat(n / 120)}await api.post(u);\n`],
+    ["unclosed document chains", ("x.doc(" + "a".repeat(250) + ".collection(q).get()\n").repeat(n / 280)],
+    ["regex-like slashes", "x=(" + "/[".repeat(n / 2)],
+  ];
+}
+
+function checkResilienceBudget(): boolean {
+  let ok = true;
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "repospec-resilience-"));
+  fs.mkdirSync(path.join(repoDir, "src"));
+  try {
+    for (const [label, text] of resilienceAdversarialInputs()) ok = timeResilienceCase(repoDir, label, text) && ok;
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+  return ok;
+}
+
+function timeResilienceCase(repoDir: string, label: string, text: string): boolean {
+  fs.writeFileSync(path.join(repoDir, "src/adversarial.ts"), text, "utf8");
+  const trials = [0, 1, 2].map(() => {
+    const start = performance.now();
+    analyzeRepoFlows(repoDir);
+    return performance.now() - start;
+  }).sort((a, b) => a - b);
+  const median = trials[1] ?? 0;
+  const pass = median < RESILIENCE_BUDGET_MS;
+  console.log(`Resilience scan [${pass ? "PASS" : "FAIL"}]: ${label} ${(text.length / 1024).toFixed(0)}KB median=${median.toFixed(0)}ms (budget ${RESILIENCE_BUDGET_MS}ms)`);
+  return pass;
+}
 
 function buildSyntheticWorkload(n: number): {
   fragment: GraphFragment;
@@ -73,6 +114,7 @@ function medianWorkloadMs(n: number, rounds: number): number {
 }
 
 function main(): void {
+  if (!checkResilienceBudget()) process.exit(1);
   measureWorkloadMs(128, 4);
   measureWorkloadMs(256, 3);
 

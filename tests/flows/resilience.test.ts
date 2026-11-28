@@ -9,7 +9,7 @@ const FIXTURES: Record<string, string> = {
   return db.runTransaction(async (tx) => {
     const doc = await tx.get(ref);
     const current = doc.data() ?? {};
-    const same = current.stripe.customerId === link.customerId;
+    const same = current.stripe.linkedId === link.linkedId;
     const phone = doc.data().twilio?.number;
     tx.set(ref, { stripe: { ...link, same, bills: current?.stripe.bills ?? [] }, phone });
   });
@@ -18,7 +18,7 @@ const FIXTURES: Record<string, string> = {
   "src/tx/noTransactionAtAll.ts": `import axios from "axios";
 export interface TransactionReceipt { id: string }
 export async function notifyTransaction(receipt: TransactionReceipt) {
-  await axios.post("https://hooks.example.com/receipts", receipt);
+  await axios.post("https://hooks.example.com/events", receipt);
   return SendEmail(receipt.id);
 }
 `,
@@ -35,7 +35,7 @@ export async function chargeOrder(db, ref) {
   "src/tx/fetchInKnexTransaction.ts": `export async function reserve(knex, id) {
   await knex.transaction(async (trx) => {
     await trx("widgets").where({ id }).update({ reserved: true });
-    await fetch("https://inventory.example.com/reserve", { method: "POST" });
+    await fetch("https://stock.example.com/reserve", { method: "POST" });
   });
 }
 `,
@@ -59,17 +59,17 @@ export async function chargeOrder(db, ref) {
 }
 `,
   "src/reads/firestoreCollectionGet.ts": `export async function openOrders(db, id) {
-  const everything = await db.collection("orders").orderBy("createdAt").get();
-  const page = await db.collection("orders").orderBy("createdAt").limit(50).get();
+  const everything = await db.collection("orders").orderBy("placedOn").get();
+  const page = await db.collection("orders").orderBy("placedOn").limit(50).get();
   const one = await db.collection("orders").doc(id).get();
   const mine = await db.collection("orders").where("ownerId", "==", id).get();
   const lines = await db.collection("orders").doc(id).collection("lines").get();
-  const orderRef = db.collection("orders").doc(id);
-  const notes = await orderRef.collection("notes").get();
+  const headerRef = db.collection("orders").doc(id);
+  const notes = await headerRef.collection("notes").get();
   return { everything, page, one, mine, lines, notes };
 }
 `,
-  "scripts/backfillOrders.ts": `export async function backfill(db) {
+  "scripts/reindexOrders.ts": `export async function reindex(db) {
   return db.collection("orders").get();
 }
 `,
@@ -162,11 +162,11 @@ export async function chargeNow(amount: number) {
 `,
   "src/tx/manualHandles.ts": `export async function manual(knex, db) {
   const trx = await knex.transaction();
-  await fetch("https://inventory.example.com/hold");
+  await fetch("https://stock.example.com/hold");
   await trx.commit();
-  await fetch("https://inventory.example.com/after");
+  await fetch("https://stock.example.com/after");
   await db.transaction().execute(async (t) => {
-    await fetch("https://inventory.example.com/inside");
+    await fetch("https://stock.example.com/inside");
   });
 }
 `,
@@ -209,7 +209,7 @@ export async function chargeLoop(amount: number, delays: Map<number, number>, me
   }
 }
 `,
-  "src/retry/readModifyWriteRpc.ts": `export function* reconcile(request, merge, desired) {
+  "src/retry/readModifyWriteRpc.ts": `export function* syncPolicy(request, merge, desired) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const current = yield* request({
       method: "POST",
@@ -293,7 +293,7 @@ describe("ddia:cloud-resilience-hazards unbounded reads", () => {
   });
   test("a whole-collection get() is reported; limited, filtered, subcollection and single-doc reads are not", () => {
     expect(linesFor("src/reads/firestoreCollectionGet.ts", "unbounded_pagination")).toEqual([2]);
-    expect(linesFor("scripts/backfillOrders.ts", "unbounded_pagination")).toEqual([]);
+    expect(linesFor("scripts/reindexOrders.ts", "unbounded_pagination")).toEqual([]);
   });
   test("SELECT * without LIMIT is reported", () => {
     expect(linesFor("src/reads/selectStarNoLimit.ts", "unbounded_pagination")).toEqual([2]);

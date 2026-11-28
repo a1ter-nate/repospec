@@ -12,8 +12,8 @@ interface MaskState {
   braceDepth: number;
 }
 
-const REGEX_PRECEDERS = new Set(["(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "~", "^"]);
-const REGEX_KEYWORDS = new Set(["return", "typeof", "case"]);
+const REGEX_LEAD_CHARS = new Set(["(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "~", "^"]);
+const REGEX_LEAD_WORDS = new Set(["return", "typeof", "case"]);
 const REGEX_SCAN_CAP = 400;
 
 function blank(out: string[], from: number, to: number): void {
@@ -26,10 +26,10 @@ function regexLiteralAllowed(out: readonly string[], i: number): boolean {
   let p = i - 1;
   while (p >= 0 && /\s/.test(out[p] ?? "")) p -= 1;
   const ch = out[p] ?? "";
-  if (ch === "" || REGEX_PRECEDERS.has(ch)) return true;
+  if (ch === "" || REGEX_LEAD_CHARS.has(ch)) return true;
   let w = p;
   while (w >= 0 && /[A-Za-z_$]/.test(out[w] ?? "")) w -= 1;
-  return REGEX_KEYWORDS.has(out.slice(w + 1, p + 1).join(""));
+  return REGEX_LEAD_WORDS.has(out.slice(w + 1, p + 1).join(""));
 }
 
 function skipQuoted(text: string, start: number, quote: string): number {
@@ -127,7 +127,7 @@ function step(st: MaskState, i: number): number {
   return i + 1;
 }
 
-export function maskSource(text: string, rustLike: boolean): MaskedSource {
+export function maskSourceCode(text: string, rustLike: boolean): MaskedSource {
   const st: MaskState = { text, out: text.split(""), prose: text.split(""), rustLike, templateDepth: [], braceDepth: 0 };
   let i = 0;
   while (i < text.length) i = step(st, i);

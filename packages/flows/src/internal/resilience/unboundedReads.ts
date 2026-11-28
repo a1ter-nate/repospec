@@ -7,8 +7,8 @@ const SELECT_ALL_RE = /\bSELECT\s+\*\s+FROM\s+[A-Za-z0-9_."]+/gi;
 const COLLECTION_HEAD_RE = /(?:\.collection|\.collectionGroup|(?<![\w$.])collectionGroup)\s*\(/g;
 const GET_DOCS_RE = /(?<![\w$.])getDocs\s*\(/g;
 const FILTER_SEGMENT_RE = /^(?:doc|where|findNearest)$/;
-const SUBCOLLECTION_TAIL_RE = /(?:\.doc\s*\((?:[^()]|\([^()]*\))*\)|(?:\b|_)(?:ref|[\w$]*Ref)|\.ref)\s*$/;
-const MAINTENANCE_SCRIPT_RE = /(?:^|\/)scripts\//;
+const REF_NAME_RE = /^(?:ref|[\w$]*Ref)$/;
+const MAINTENANCE_SCRIPT_RE = /^(?:(?:packages|apps|services|libs)\/[^/]+\/)?scripts\//;
 const CHAIN_SEGMENT_RE = /^\s*\??\.\s*([A-Za-z_$][\w$]*)\s*(?=\()/;
 
 interface Unbounded {
@@ -75,6 +75,23 @@ function chainSegments(src: ScannedSource, open: number): { names: string[]; las
   return { names, lastClose: close };
 }
 
+function isDocumentReceiver(src: ScannedSource, at: number): boolean {
+  const code = src.code;
+  let i = at - 1;
+  while (i >= 0 && /\s/.test(code[i] ?? "")) i -= 1;
+  if (code[i] !== ")") {
+    let j = i;
+    while (j >= 0 && /[\w$]/.test(code[j] ?? "")) j -= 1;
+    return REF_NAME_RE.test(code.slice(j + 1, i + 1));
+  }
+  let depth = 0;
+  for (let k = i; k >= Math.max(0, i - 2000); k -= 1) {
+    if (code[k] === ")") depth += 1;
+    else if (code[k] === "(" && --depth === 0) return /\.doc\s*$/.test(code.slice(Math.max(0, k - 20), k));
+  }
+  return false;
+}
+
 function collectionGets(relFile: string, src: ScannedSource): Unbounded[] {
   const hits: Unbounded[] = [];
   if (MAINTENANCE_SCRIPT_RE.test(relFile)) return hits;
@@ -84,7 +101,7 @@ function collectionGets(relFile: string, src: ScannedSource): Unbounded[] {
     if (names[names.length - 1] !== "get") continue;
     const path = names.slice(0, -1);
     if (path.some((n) => FILTER_SEGMENT_RE.test(n) || BOUND_RE.test(n))) continue;
-    if (SUBCOLLECTION_TAIL_RE.test(src.code.slice(Math.max(0, (m.index ?? 0) - 300), m.index ?? 0))) continue;
+    if (isDocumentReceiver(src, m.index ?? 0)) continue;
     hits.push({ index: m.index ?? 0, token: `${m[0].replace(/[\s(]+$/, "").replace(/^\./, "")}(…).get()` });
   }
   for (const m of src.code.matchAll(GET_DOCS_RE)) {

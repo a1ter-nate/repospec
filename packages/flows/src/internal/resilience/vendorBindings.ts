@@ -7,8 +7,8 @@ export interface VendorReceiver {
   kind: "service" | "transport";
 }
 
-const IMPORT_FROM_RE = /\bimport\s+(?:type\s+)?([\w$*{},\s]+?)\s+from\s*(["'])([^"']+)\2/g;
-const REQUIRE_RE = /\b(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*(["'])([^"']+)\2\s*\)/g;
+const IMPORT_FROM_RE = /\bimport\s+(?:type\s+)?([\w$*{},\s]{1,400}?)\s+from\s*(["'])([^"'\n]{1,200})\2/g;
+const REQUIRE_RE = /\b(?:const|let|var)\s+(\{[^}]{0,400}\}|[A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*(["'])([^"'\n]{1,200})\2\s*\)/g;
 const IDENT_RE = /^[A-Za-z_$][\w$]*$/;
 
 function importedNames(clause: string): string[] {
@@ -28,14 +28,14 @@ function importedNames(clause: string): string[] {
   return names;
 }
 
-function packageRoot(spec: string): string {
+function packageRootOf(spec: string): string {
   if (spec.startsWith(".") || spec.startsWith("/")) return "";
   const parts = spec.split("/");
   return spec.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? "");
 }
 
 function classify(spec: string): VendorReceiver["kind"] | null {
-  const root = packageRoot(spec);
+  const root = packageRootOf(spec);
   if (!root) return null;
   const info = classifyExternalPackage(spec) ?? classifyExternalPackage(root);
   if (!info || info.kind === "observability") return null;
@@ -43,7 +43,7 @@ function classify(spec: string): VendorReceiver["kind"] | null {
 }
 
 const CTOR_RE = /(?:\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)|\bthis\.([A-Za-z_$][\w$]*)|\b(?:private|public|protected|readonly)\s+(?:readonly\s+)?([A-Za-z_$][\w$]*))\s*(?::[^=;\n]{0,80})?=\s*(?:new\s+)?([A-Za-z_$][\w$]*)(?:\.[\w$]+)*\s*\(/g;
-const INJECTED_RE = /\b(?:private|public|protected|readonly)\s+(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*\??:\s*([A-Za-z_$][\w$]*)\b/g;
+const TYPED_RE = /(?<![\w$.])(?:(private|public|protected|readonly)\s+(?:readonly\s+)?)?([A-Za-z_$][\w$]*)\s*\??:\s*([A-Za-z_$][\w$]*)(?![\w$])/g;
 const CALL_CHAIN_RE = /(?<![\w$.]|\?\.)(?<!\bnew\s)((?:this\.)?[A-Za-z_$][\w$]*)((?:\s*\??\.\s*[A-Za-z_$][\w$]*)*)\s*\(/g;
 
 function importedReceivers(raw: string): Map<string, VendorReceiver> {
@@ -60,7 +60,7 @@ function importedReceivers(raw: string): Map<string, VendorReceiver> {
 }
 
 export function vendorReceivers(src: ScannedSource): VendorReceiver[] {
-  const imported = importedReceivers(src.raw);
+  const imported = importedReceivers(src.prose);
   const found = new Map(imported);
   const bind = (name: string, from: VendorReceiver | undefined): void => {
     if (from && !found.has(name)) found.set(name, { name, pkg: from.pkg, kind: from.kind });
@@ -69,8 +69,11 @@ export function vendorReceivers(src: ScannedSource): VendorReceiver[] {
     const local = m[1] ?? m[2] ?? m[3];
     if (local) bind(m[1] ? local : `this.${local}`, imported.get(m[4] ?? ""));
   }
-  for (const m of src.code.matchAll(INJECTED_RE)) {
-    if (m[1]) bind(`this.${m[1]}`, imported.get(m[2] ?? ""));
+  for (const m of src.code.matchAll(TYPED_RE)) {
+    const name = m[2] ?? "";
+    const from = imported.get(m[3] ?? "");
+    if (!m[1]) bind(name, from);
+    bind(`this.${name}`, from);
   }
   return Array.from(found.values());
 }

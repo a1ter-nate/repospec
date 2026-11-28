@@ -9,6 +9,8 @@ interface RetryScope extends CodeSpan {
 
 const RETRY_WORD_RE = /attempt|retr(?:y|ies|ied)|\btries\b|backoff/i;
 const RETRY_SIGNAL_RE = /\bcatch\b|sleep|delay|backoff|setTimeout|\bwait\w*\s*\(/i;
+const CATCH_RE = /\bcatch\b/;
+const PAUSE_RE = /sleep|delay|backoff|setTimeout|\bwait\w*\s*\(/i;
 const LOOP_HEAD_RE = /\b(for|while)\s*\(/g;
 const DO_HEAD_RE = /\bdo\s*\{/g;
 const WRAPPER_RE = /(?<![\w$.]|function\s)((?:with)?(?:retry|retries|backoff)[\w$]*|pRetry|asyncRetry|[\w$]+With(?:Retry|Retries|Backoff))\s*(?:<[^>()]*>)?\s*\(/gi;
@@ -18,7 +20,7 @@ const VENDOR_WRITE_TAIL_RE = /\.(?:create|send|post|charge|capture|transfer|inse
 const MAX_WRITES_PER_SCOPE = 40;
 const MAX_SCOPE_CHARS = 20_000;
 
-function statementEnd(code: string, from: number): number {
+function endOfStatement(code: string, from: number): number {
   const semi = code.indexOf(";", from);
   const nl = code.indexOf("\n", from);
   const cands = [semi, nl].filter((x) => x >= 0);
@@ -33,7 +35,7 @@ function loopBody(src: ScannedSource, afterHeader: number): CodeSpan | null {
     const close = src.closeOf(at);
     return close < 0 ? null : { start: at, end: close };
   }
-  return { start: at, end: statementEnd(src.code, at) };
+  return { start: at, end: endOfStatement(src.code, at) };
 }
 
 const BARE_IDENT_RE = /(?<![\w$.])[A-Za-z_$][\w$]*(?![\w$])/g;
@@ -43,22 +45,25 @@ function identifiersIn(text: string): Set<string> {
   return new Set(text.match(BARE_IDENT_RE) ?? []);
 }
 
-function callsItself(code: string, fn: FunctionSpan, bodyStart: number): boolean {
-  for (const m of code.slice(bodyStart, fn.end).matchAll(CALLEE_RE)) if (m[1] === fn.name) return true;
+function callsItself(code: string, fn: FunctionSpan, bodyOpenAt: number): boolean {
+  for (const m of code.slice(bodyOpenAt, fn.end).matchAll(CALLEE_RE)) if (m[1] === fn.name) return true;
   return false;
 }
 
-function isRetryLoop(header: string, readBody: () => string): boolean {
+function isRetryLoop(header: string, loadBody: () => string): boolean {
   if (/^\(\s*(?:const|let|var)?\s*[^;]*\s(?:of|in)\s/.test(header)) return RETRY_WORD_RE.test(header);
   if (RETRY_WORD_RE.test(header)) return true;
   const counted = /^\(\s*(?:let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*\d+\s*;\s*\1\s*<=?\s*(\d+)\s*;/.exec(header);
   if (counted) {
     if (Number(counted[2]) > 10) return false;
-    const body = readBody();
+    const body = loadBody();
     return !identifiersIn(body).has(counted[1] ?? "") || RETRY_SIGNAL_RE.test(body);
   }
   const forever = /^\(\s*(?:;\s*;|true|1)\s*\)$/.test(header);
-  return forever && RETRY_WORD_RE.test(readBody());
+  const smallBound = Number(/<=?\s*(\d+)\s*\)$/.exec(header)?.[1] ?? Number.POSITIVE_INFINITY) <= 10;
+  if (!forever && !smallBound) return false;
+  const body = loadBody();
+  return RETRY_WORD_RE.test(body) || (CATCH_RE.test(body) && PAUSE_RE.test(body));
 }
 
 function loopScopes(src: ScannedSource): RetryScope[] {
@@ -102,36 +107,64 @@ function uncappedRetryScopes(src: ScannedSource, fns: readonly FunctionSpan[]): 
   }
   for (const fn of fns) {
     if (!fn.name || !RETRY_WORD_RE.test(fn.name)) continue;
-    const bodyStart = code.indexOf("{", fn.start);
-    if (callsItself(code, fn, bodyStart)) scopes.push({ start: bodyStart, end: fn.end, how: `recursive ${fn.name}()` });
+    const bodyOpenAt = code.indexOf("{", fn.start);
+    if (callsItself(code, fn, bodyOpenAt)) scopes.push({ start: bodyOpenAt, end: fn.end, how: `recursive ${fn.name}()` });
   }
   return scopes;
 }
 
-function writesIn(src: ScannedSource, receivers: readonly VendorReceiver[], scope: CodeSpan): WriteCall[] {
+function allWrites(src: ScannedSource, receivers: readonly VendorReceiver[]): WriteCall[] {
+  const scope = { start: 0, end: src.code.length };
   const writes: WriteCall[] = [];
   for (const m of src.code.slice(scope.start, scope.end).matchAll(WRITE_CODE_RE)) {
     const token = m[0].replace(/[\s(]+$/, "").replace(/^\./, "");
-    writes.push({ index: scope.start + (m.index ?? 0), token, transport: token === "post" });
+    const index = scope.start + (m.index ?? 0);
+    writes.push({ index, token, transport: token === "post", callOpen: index + m[0].length - 1 });
   }
   for (const m of src.prose.slice(scope.start, scope.end).matchAll(WRITE_PROSE_RE)) {
     const at = scope.start + (m.index ?? 0);
     const isSql = /INSERT/i.test(m[0]);
     if (!isSql && src.code[at] !== src.raw[at]) continue;
-    writes.push({ index: at, token: isSql ? "INSERT INTO" : "POST", transport: !isSql });
+    writes.push({ index: at, token: isSql ? "INSERT INTO" : "POST", transport: !isSql, callOpen: -1 });
   }
   for (const c of receiverCallsIn(src, receivers, scope.start, scope.end)) {
-    if (c.receiver.kind === "service" && VENDOR_WRITE_TAIL_RE.test(c.token)) writes.push({ index: c.index, token: c.token, transport: false });
+    if (c.receiver.kind === "service" && VENDOR_WRITE_TAIL_RE.test(c.token)) writes.push({ index: c.index, token: c.token, transport: false, callOpen: src.code.indexOf("(", c.index) });
   }
-  return writes.sort((a, b) => a.index - b.index).slice(0, MAX_WRITES_PER_SCOPE);
+  return writes.sort((a, b) => a.index - b.index);
+}
+
+function firstAtOrAfter(writes: readonly WriteCall[], at: number): number {
+  let lo = 0;
+  let hi = writes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((writes[mid]?.index ?? 0) < at) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function writesIn(writes: readonly WriteCall[], scope: CodeSpan): WriteCall[] {
+  const from = firstAtOrAfter(writes, scope.start);
+  const out: WriteCall[] = [];
+  for (let i = from; i < writes.length && out.length < MAX_WRITES_PER_SCOPE; i += 1) {
+    const w = writes[i];
+    if (!w || w.index >= scope.end) break;
+    out.push(w);
+  }
+  return out;
 }
 
 export function detectNonIdempotentRetries(relFile: string, src: ScannedSource, receivers: readonly VendorReceiver[]): FlowHazard[] {
   const fns = functionSpans(src);
   const hazards: FlowHazard[] = [];
   const seen = new Set<number>();
-  for (const scope of retryScopes(src, fns)) {
-    for (const write of writesIn(src, receivers, scope)) {
+  const writes = allWrites(src, receivers);
+  let coveredUntil = -1;
+  for (const scope of retryScopes(src, fns).sort((x, y) => x.start - y.start || y.end - x.end)) {
+    if (scope.end <= coveredUntil) continue;
+    coveredUntil = scope.end;
+    for (const write of writesIn(writes, scope)) {
       if (seen.has(write.index)) continue;
       seen.add(write.index);
       if (retryExemption(src, fns, scope, write)) continue;

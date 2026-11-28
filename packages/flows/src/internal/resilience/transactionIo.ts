@@ -74,20 +74,19 @@ function braceBalance(code: string, from: number, to: number): number {
 }
 
 function firstAtSameDepth(code: string, end: EndMatcher, span: CodeSpan): number {
-  const { re, text } = end;
-  re.lastIndex = span.start;
-  let found = -1;
+  const window = end.text.slice(span.start, span.end + 1);
+  let depth = 0;
+  let scanned = span.start;
   let firstCommit = -1;
-  for (let m = re.exec(text); m && m.index <= span.end; m = re.exec(text)) {
+  for (const m of window.matchAll(end.re)) {
+    const at = span.start + (m.index ?? 0);
     if (end.handle !== undefined && m[1] !== end.handle) continue;
-    if (firstCommit < 0 && /commit/i.test(m[0])) firstCommit = m.index;
-    if (braceBalance(code, span.start, m.index) <= 0) {
-      found = m.index;
-      break;
-    }
+    if (firstCommit < 0 && /commit/i.test(m[0])) firstCommit = at;
+    depth += braceBalance(code, scanned, at);
+    scanned = at;
+    if (depth <= 0) return at;
   }
-  re.lastIndex = 0;
-  return found >= 0 ? found : firstCommit;
+  return firstCommit;
 }
 
 function scopeOpens(src: ScannedSource, manual: readonly ManualTransaction[]): ScopeOpen[] {
@@ -103,7 +102,9 @@ function scopeOpens(src: ScannedSource, manual: readonly ManualTransaction[]): S
 function sequentialScopes(src: ScannedSource, manual: readonly ManualTransaction[]): TransactionScope[] {
   const fns = functionSpans(src);
   const scopes: TransactionScope[] = [];
-  for (const b of scopeOpens(src, manual)) {
+  let openUntil = -1;
+  for (const b of scopeOpens(src, manual).sort((x, y) => x.at - y.at)) {
+    if (b.at <= openUntil) continue;
     const fn = innermostContaining(fns, b.at);
     const limit = Math.min(fn ? fn.end : b.at + 4000, b.at + SCOPE_CAP, src.raw.length);
     const span = { start: b.at + 1, end: limit };
@@ -112,7 +113,9 @@ function sequentialScopes(src: ScannedSource, manual: readonly ManualTransaction
       : [{ re: END_CALL_RE, text: src.code }, { re: END_SQL_RE, text: src.prose }];
     const ends = matchers.map((m) => firstAtSameDepth(src.code, m, span));
     const found = ends.filter((x) => x >= 0);
-    scopes.push({ opener: b.opener, openAt: b.at, start: b.at, end: found.length > 0 ? Math.min(...found) : limit });
+    const end = found.length > 0 ? Math.min(...found) : limit;
+    openUntil = end;
+    scopes.push({ opener: b.opener, openAt: b.at, start: b.at, end });
   }
   return scopes;
 }
