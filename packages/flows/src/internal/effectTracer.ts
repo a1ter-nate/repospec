@@ -1,5 +1,7 @@
 import ts from "typescript";
-import { collectFunctionSteps } from "./effectTracerHelpers.ts";
+import { collectFunctionSteps } from "./effectSteps/collect.ts";
+import { buildStepScope, type StepScope } from "./effectSteps/stepScope.ts";
+import { isProvisioningCall } from "./effectSteps/guards.ts";
 import type {
   DeclarativeFlowAnchor,
   FlowHazard,
@@ -9,15 +11,49 @@ import type {
 
 const ENTRY_PATH_RE =
   /(?:controller|controllers|route|routes|handler|handlers|endpoint|endpoints|api|functions|service\/device|jobs|workers|triggers)\//i;
-const TEST_FILE_RE = /(?:__tests__|\.test\.|\.spec\.|\/tests?\/|fixtures\/|_tests?\.rs$|Tests?\.cs$)/i;
+const TEST_FILE_RE = /(?:__tests__|\.test\.|\.spec\.|(?:^|\/)tests?\/|fixtures\/|_tests?\.rs$|Tests?\.cs$)/i;
 const FRONTEND_OR_SCRIPT_RE = /\.(?:tsx|jsx)$|(?:^|\/)(?:wwwroot|public|static|assets|client|components|pages|ui|browser|scripts|tools|cli|e2e)\//i;
 const NONCRITICAL_IO_RE = /(?:capture|timezone|geocode|analytics|telemetry|audit|diagnostic|metrics|logEvent)/i;
+const WEBHOOK_RE = /webhook/i;
+const STORE_RECEIVER_RE = /(?:store|repo|repository|db|dao|model|table|collection)s?$/i;
+const WEBHOOK_INTAKE_RE = /(?:receive|process|handle|persist|store|save|record|ingest|verify|construct)/i;
 const POLL_NAME_RE = /\b(?:getUpdates|poll(?:er|ing|s)?|heartbeat|check_?in|syncStatus|fetchUpdates)\b/i;
 const WRITE_HANDLER_PREFIX_RE =
   /^(?:set|put|post|patch|update|create|save|write|delete|remove|configure|record|upsert|register|enable|disable|clear|reset|ack|close|cancel|submit|approve|reject)(?:[_-]|[A-Z])/;
 
 function lineOf(sf: ts.SourceFile, node: ts.Node): number {
   return sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+}
+
+function isWriteStep(s: FlowStep): boolean {
+  return s.op === "db_write" || s.op === "tx_commit";
+}
+
+function normResource(r: string): string {
+  return r.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/s$/, "");
+}
+
+function nameWords(name: string): string[] {
+  return name
+    .split(/[^A-Za-z0-9]+/)
+    .flatMap((part) => part.split(/(?<=[a-z0-9])(?=[A-Z])/))
+    .map((w) => w.toLowerCase().replace(/s$/, ""))
+    .filter(Boolean);
+}
+
+function isEndpointPurpose(s: FlowStep, flowName: string): boolean {
+  const parts = s.fn.split(".");
+  const receiver = parts[parts.length - 2];
+  if (receiver !== undefined && !STORE_RECEIVER_RE.test(receiver)) return false;
+  const calleeWords = nameWords(s.fn.split(".").pop() ?? s.fn);
+  const handlerWords = new Set(nameWords(flowName));
+  return calleeWords.some((w, i) => i > 0 && NONCRITICAL_IO_RE.test(w) && handlerWords.has(w));
+}
+
+function isNoncriticalBlocking(s: FlowStep, flowName: string, isWebhook: boolean, responseDeps: Set<number>): boolean {
+  if (s.bounded || responseDeps.has(s.index)) return false;
+  if (NONCRITICAL_IO_RE.test(s.fn)) return !isEndpointPurpose(s, flowName);
+  return s.op === "external_http" && !(isWebhook && WEBHOOK_INTAKE_RE.test(s.fn));
 }
 
 export function detectFlowHazards(
@@ -47,18 +83,25 @@ export function detectFlowHazards(
       });
     }
 
-    const delBefore = steps.filter((s) => s.index < commitIdx && s.op === "cache_del");
-    for (const db of delBefore) {
-      hazards.push({
-        kind: "invalidate_before_write",
-        severity: "error",
-        file: relFile,
-        line: db.line,
-        subject: `${flowName}: ${db.fn}`,
-        summary: `${db.fn} (line ${db.line}) invalidates cache before DB write ${commitStep?.fn ?? "commit"} (line ${commitStep?.line ?? 0}).`,
-        stepIndexes: [db.index, commitIdx],
-      });
-    }
+  }
+
+  const writes = steps.filter(isWriteStep);
+  const collections = new Set(writes.flatMap((w) => (w.resource ? [normResource(w.resource)] : [])));
+  for (const db of steps.filter((s) => s.op === "cache_del")) {
+    const matched = (db.resource?.split(":") ?? []).map(normResource).filter((seg) => collections.has(seg));
+    const later = writes.filter((w) => w.index > db.index);
+    const laterWrite =
+      matched.length === 0 ? later[0] : later.find((w) => w.resource !== undefined && matched.includes(normResource(w.resource)));
+    if (!laterWrite) continue;
+    hazards.push({
+      kind: "invalidate_before_write",
+      severity: "error",
+      file: relFile,
+      line: db.line,
+      subject: `${flowName}: ${db.fn}`,
+      summary: `${db.fn} (line ${db.line}) invalidates cache before DB write ${laterWrite.fn} (line ${laterWrite.line}).`,
+      stepIndexes: [db.index, laterWrite.index],
+    });
   }
 
   const parallelIdiom = relFile.endsWith(".rs")
@@ -105,10 +148,12 @@ export function detectFlowHazards(
   flushRun();
 
   if (responseIdx !== null && !FRONTEND_OR_SCRIPT_RE.test(relFile)) {
+    const isWebhook = WEBHOOK_RE.test(relFile) || WEBHOOK_RE.test(flowName);
+    const responseDeps = new Set(
+      steps.filter((s) => s.op === "response_send").flatMap((s) => s.dependsOnSteps ?? []),
+    );
     const blockingNonCritical = steps.filter(
-      (s) =>
-        s.index < responseIdx &&
-        (s.op === "external_http" || NONCRITICAL_IO_RE.test(s.fn)),
+      (s) => s.index < responseIdx && isNoncriticalBlocking(s, flowName, isWebhook, responseDeps),
     );
     for (const bc of blockingNonCritical) {
       hazards.push({
@@ -125,7 +170,7 @@ export function detectFlowHazards(
 
   if (POLL_NAME_RE.test(flowName) && !WRITE_HANDLER_PREFIX_RE.test(flowName.trim())) {
     const pollWrites = steps.filter(
-      (s) => (s.op === "db_write" || s.op === "tx_commit") && !s.afterResponse && !/install/i.test(s.fn),
+      (s) => isWriteStep(s) && !s.afterResponse && !s.guard && !/install/i.test(s.fn),
     );
     for (const pw of pollWrites) {
       hazards.push({
@@ -160,19 +205,69 @@ function isCandidateFlowFunction(
   return false;
 }
 
+function hasProvisioningCall(body: ts.Node, ctx: StepScope): boolean {
+  let found = false;
+  const walk = (n: ts.Node): void => {
+    if (found) return;
+    if (ts.isCallExpression(n) && isProvisioningCall(n, ctx.messagingNames)) found = true;
+    else ts.forEachChild(n, walk);
+  };
+  walk(body);
+  return found;
+}
+
 export function extractWorkFlowsFromSource(
   sf: ts.SourceFile,
   relFile: string,
   unitSlug: string,
   anchors: readonly DeclarativeFlowAnchor[] = [],
+  repoDir?: string,
 ): WorkFlowRecord[] {
   if (TEST_FILE_RE.test(relFile)) return [];
   const fileAnchors = anchors.filter((a) => relFile.endsWith(a.entryFile) || relFile === a.entryFile);
   const flows: WorkFlowRecord[] = [];
+  const ctx = buildStepScope(sf, relFile, repoDir);
+  const localBodies = ctx.localBodies;
+  const boundedCallee = new Map<string, boolean>();
+  const isBoundedCallee = (name: string): boolean => {
+    let hit = boundedCallee.get(name);
+    if (hit === undefined) {
+      hit = ctx.calleeHasTimeBound(name);
+      boundedCallee.set(name, hit);
+    }
+    return hit;
+  };
+  const isProvisioningHelper = (name: string): boolean => {
+    const body = localBodies.get(name);
+    return body !== undefined && hasProvisioningCall(body, ctx) && !collectFunctionSteps(sf, relFile, body, ctx).some(isWriteStep);
+  };
+  const calleeGuarded = new Map<string, boolean>();
+  const writesAllGuarded = (name: string, depth: number): boolean => {
+    const cached = calleeGuarded.get(name);
+    if (cached !== undefined) return cached;
+    const body = localBodies.get(name);
+    if (!body || depth > 3) return false;
+    calleeGuarded.set(name, false);
+    const calleeWrites = collectFunctionSteps(sf, relFile, body, ctx).filter(isWriteStep);
+    const guarded =
+      calleeWrites.length > 0 &&
+      calleeWrites.every((w) => w.guard !== undefined || (!w.fn.includes(".") && writesAllGuarded(w.fn, depth + 1)));
+    calleeGuarded.set(name, guarded);
+    return guarded;
+  };
 
   const inspectFn = (name: string, body: ts.ConciseBody, startNode: ts.Node): void => {
-    const steps = collectFunctionSteps(sf, relFile, body);
+    const steps = collectFunctionSteps(sf, relFile, body, ctx);
     if (steps.length === 0) return;
+    for (const s of steps) {
+      if (s.fn.includes(".")) continue;
+      if (isWriteStep(s) && isProvisioningHelper(s.fn)) {
+        s.op = "call";
+        s.lane = "handler";
+      }
+      if (isWriteStep(s) && !s.guard && writesAllGuarded(s.fn, 0)) s.guard = "callee";
+      if (s.op !== "call" && s.op !== "response_send" && isBoundedCallee(s.fn)) s.bounded = true;
+    }
     const anchor = fileAnchors.find((a) => !a.entryFn || a.entryFn === name);
     if (!isCandidateFlowFunction(relFile, name, steps, anchor)) return;
 

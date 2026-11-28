@@ -19,7 +19,7 @@ export const typescriptFlowLanguage = defineFlowLanguage({
   extensions: [".ts", ".tsx", ".mts", ".js", ".mjs"],
   extractFlows: (ctx) => {
     if (ctx.relFile.endsWith(".d.ts")) return [];
-    return extractWorkFlowsFromSource(parseTsSource(ctx.relFile, ctx.text), ctx.relFile, ctx.unitSlug, ctx.anchors);
+    return extractWorkFlowsFromSource(parseTsSource(ctx.relFile, ctx.text), ctx.relFile, ctx.unitSlug, ctx.anchors, ctx.repoDir);
   },
   extractFieldEvents: (ctx) => {
     if (ctx.relFile.endsWith(".d.ts")) return [];

@@ -56,6 +56,9 @@ export interface FlowStep {
   dependsOnSteps?: number[];
   scopeId?: number;
   target?: string;
+  resource?: string;
+  guard?: "branch" | "exit" | "callee";
+  bounded?: boolean;
   latencyMsP50?: number;
   latencyMsP95?: number;
   rps?: number;

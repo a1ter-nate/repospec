@@ -17,6 +17,7 @@ import {
   loadTelemetryOverlay,
 } from "./asyncStitcher.ts";
 import { buildEntityLifecycles } from "./dataLifecycle.ts";
+import { resetStepScopeCache } from "./effectSteps/stepScope.ts";
 import { BUILTIN_FLOW_LANGUAGES, loadRepoFlowLanguages } from "./languageRegistry.ts";
 import {
   computeLdfiMinimalCutSets,
@@ -93,6 +94,7 @@ export function extractFlowBundle(
   telemetryPath?: string,
   extraLanguages: readonly FlowLanguagePlugin[] = [],
 ): FlowAnalysisBundle {
+  resetStepScopeCache();
   const anchors = loadDeclarativeFlowAnchors(repoDir);
   const allPlugins: readonly FlowLanguagePlugin[] = [...BUILTIN_FLOW_LANGUAGES, ...extraLanguages];
   const pluginsByExt = new Map<string, FlowLanguagePlugin[]>();

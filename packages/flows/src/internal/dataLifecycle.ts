@@ -8,7 +8,7 @@ import type {
   FlowHazard,
 } from "./types.ts";
 
-const TEST_FILE_RE = /(?:__tests__|\.test\.|\.spec\.|\/tests?\/|fixtures\/|canary\/emulator)/i;
+const TEST_FILE_RE = /(?:__tests__|\.test\.|\.spec\.|(?:^|\/)tests?\/|fixtures\/|canary\/emulator)/i;
 const UI_FILE_RE = /\.(?:tsx|jsx)$/i;
 const MUTATION_CALL_RE =
   /(?:^|\.)(commit\w*Document|update\w*|set\w*|patch\w*|save\w*|upsert\w*|write\w*)$/i;
@@ -29,6 +29,7 @@ const WRITE_OPTION_KEYS = new Set([
   "cache",
   "mode",
 ]);
+const STORE_SET_RECEIVER_RE = /(?:^|\.)(?:\w*(?:Store|Repo|Repository|Dao|Collection)|db)\.set$/;
 const DERIVE_FN_RE = /^(?:derive|compute|response|resolve|overlay|project|calculate)[A-Z]/;
 
 function lineOf(sf: ts.SourceFile, node: ts.Node): number {
@@ -169,8 +170,9 @@ export function extractFieldEventsFromSource(
         if (!entity) return;
         const fn = enclosingFnName(node);
         const isTx = /commit|transaction/i.test(exprText);
-        for (const arg of node.arguments) {
-          if (!ts.isObjectLiteralExpression(arg)) continue;
+        const isKeyedSet = /(?:^|\.)set$/.test(exprText) && !STORE_SET_RECEIVER_RE.test(exprText);
+        for (const [argIdx, arg] of node.arguments.entries()) {
+          if (!ts.isObjectLiteralExpression(arg) || (isKeyedSet && argIdx > 0)) continue;
           const propKeys: string[] = [];
           for (const prop of arg.properties) {
             if (!ts.isPropertyAssignment(prop)) continue;
