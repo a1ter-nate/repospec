@@ -195,16 +195,53 @@ function discoverPythonUnits(rootDir: string, allFiles: string[], units: Map<str
   }
 }
 
-function discoverNpmUnits(rootDir: string, allFiles: string[], units: Map<string, UnitDescriptor>): void {
-  if (!allFiles.some((f) => f === "package.json" || f.endsWith("/package.json")) && !allFiles.includes("pnpm-workspace.yaml")) return;
+function readNxProject(file: string): { name?: string } | null {
+  const text = readTextSafe(file);
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as { name?: string };
+  } catch {
+    return null;
+  }
+}
+
+function npmCandidateDirs(rootDir: string, allFiles: string[]): Set<string> {
   const globs = readNpmWorkspaceGlobs(rootDir);
   const candidateDirs = new Set<string>(globs.length > 0 ? expandDirGlobs(rootDir, globs) : expandDirGlobs(rootDir, ["apps/*", "packages/*"]));
   for (const rel of allFiles) {
-    if (rel.endsWith("/package.json") && !isTemplateOrFixturePath(rel)) {
-      const d = path.posix.dirname(rel);
-      if (d.split("/").length <= 3 && ["apps", "packages", "tests"].includes(d.split("/")[0] ?? "")) candidateDirs.add(d);
-    }
+    if (isTemplateOrFixturePath(rel)) continue;
+    const d = path.posix.dirname(rel);
+    if (rel.endsWith("/package.json") && d.split("/").length <= 3 && ["apps", "packages", "tests"].includes(d.split("/")[0] ?? "")) candidateDirs.add(d);
+    if (rel.endsWith("/project.json") && d.split("/").length <= 4) candidateDirs.add(d);
   }
+  return candidateDirs;
+}
+
+function nxProjectUnit(p: { relDir: string; absDir: string; name: string; relFiles: string[]; allFiles: string[] }): UnitDescriptor {
+  const { relDir, absDir, name, relFiles, allFiles } = p;
+  const kind: "app" | "package" = relDir.startsWith("apps/") ? "app" : "package";
+  const { archetype, layerPolicy } = inferTsArchetypeAndPolicy(kind, {}, relFiles);
+  return {
+    id: workspaceNodeId(kind, name),
+    name,
+    slug: workspaceSlug(name),
+    dir: relDir,
+    absDir,
+    manifestFile: `${relDir}/project.json`,
+    ecosystem: relFiles.some((f) => /\.(ts|tsx|mts|cts)$/.test(f)) ? "typescript" : "javascript",
+    kind,
+    archetype,
+    layerPolicy,
+    external: false,
+    entryFile: [`${relDir}/src/index.ts`, `${relDir}/src/index.tsx`, `${relDir}/index.ts`].find((c) => allFiles.includes(c)) ?? null,
+    targetFramework: null,
+    bins: [],
+  };
+}
+
+function discoverNpmUnits(rootDir: string, allFiles: string[], units: Map<string, UnitDescriptor>): void {
+  if (!allFiles.some((f) => f === "package.json" || f.endsWith("/package.json")) && !allFiles.includes("pnpm-workspace.yaml")) return;
+  const candidateDirs = npmCandidateDirs(rootDir, allFiles);
   for (const relDir of Array.from(candidateDirs).sort()) {
     if (isTemplateOrFixturePath(`${relDir}/`)) continue;
     const absDir = path.join(rootDir, relDir);
@@ -214,7 +251,11 @@ function discoverNpmUnits(rootDir: string, allFiles: string[], units: Map<string
     const topDir = relDir.split("/")[0] ?? "packages";
     const relFiles = allFiles.filter((f) => f.startsWith(`${relDir}/`));
     const pkgText = readTextSafe(pkgPath);
-    if (pkgText) {
+    const nxProject = pkgText ? null : readNxProject(path.join(absDir, "project.json"));
+    if (nxProject) {
+      const unit = nxProjectUnit({ relDir, absDir, name: nxProject.name ?? path.posix.basename(relDir), relFiles, allFiles });
+      units.set(unit.id, unit);
+    } else if (pkgText) {
       try {
         const pkg = JSON.parse(pkgText) as { name?: string; dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
         if (!pkg.name) continue;

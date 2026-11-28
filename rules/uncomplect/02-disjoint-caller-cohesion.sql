@@ -10,7 +10,7 @@
 -- @source: Rich Hickey (2011) — Simple Made Easy | https://www.infoq.com/presentations/Simple-Made-Easy/
 -- @applicability: SELECT CASE WHEN (SELECT COUNT(*) FROM symbol_imports) = 0 THEN 'No symbol-level import edges indexed' ELSE NULL END
 
-WITH modules AS (
+WITH RECURSIVE modules AS (
   SELECT
     f.file,
     f.lines,
@@ -40,17 +40,45 @@ source_rooted AS (
     END AS source_root
   FROM rooted r
 ),
+feature_walk AS (
+  SELECT
+    s.file,
+    s.unit_prefix || s.source_root AS prefix,
+    SUBSTR(s.unit_rel, LENGTH(s.source_root) + 1) AS rest
+  FROM source_rooted s
+  UNION ALL
+  SELECT
+    w.file,
+    w.prefix || SUBSTR(w.rest, 1, INSTR(w.rest, '/')),
+    SUBSTR(w.rest, INSTR(w.rest, '/') + 1)
+  FROM feature_walk w
+  WHERE INSTR(w.rest, '/') > 0
+    AND (
+      SUBSTR(w.rest, 1, INSTR(w.rest, '/') - 1) IN ('app', 'pages', 'routes')
+      OR SUBSTR(w.rest, 1, INSTR(w.rest, '/') - 1) GLOB '(*)'
+    )
+),
+feature_roots AS (
+  SELECT
+    w.file,
+    w.prefix || CASE WHEN INSTR(w.rest, '/') > 0 THEN SUBSTR(w.rest, 1, INSTR(w.rest, '/') - 1) ELSE w.rest END AS feature_root
+  FROM feature_walk w
+  WHERE NOT (
+    INSTR(w.rest, '/') > 0
+    AND (
+      SUBSTR(w.rest, 1, INSTR(w.rest, '/') - 1) IN ('app', 'pages', 'routes')
+      OR SUBSTR(w.rest, 1, INSTR(w.rest, '/') - 1) GLOB '(*)'
+    )
+  )
+),
 named AS (
   SELECT
     s.*,
     LOWER(s.base_cs) AS base,
     LOWER(s.stem_cs) AS stem,
-    s.unit_prefix || s.source_root || CASE
-      WHEN INSTR(SUBSTR(s.unit_rel, LENGTH(s.source_root) + 1), '/') > 0
-        THEN SUBSTR(SUBSTR(s.unit_rel, LENGTH(s.source_root) + 1), 1, INSTR(SUBSTR(s.unit_rel, LENGTH(s.source_root) + 1), '/') - 1)
-      ELSE SUBSTR(s.unit_rel, LENGTH(s.source_root) + 1)
-    END AS feature_root
+    fr.feature_root
   FROM source_rooted s
+  JOIN feature_roots fr ON fr.file = s.file
 ),
 targets AS (
   SELECT

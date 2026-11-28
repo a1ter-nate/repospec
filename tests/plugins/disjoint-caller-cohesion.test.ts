@@ -39,6 +39,44 @@ function spread(files: Array<[string, string]>, target: string, symbols: readonl
   }
 }
 
+function aliasCaller(fromRel: string, spec: string, symbol: string): [string, string] {
+  return [fromRel, `import { ${symbol} } from "${spec}";\nexport const use_${symbol} = ${symbol};\n`];
+}
+
+const EIGHT = (p: string): string[] => ["A", "B", "C", "D", "E", "F", "G", "H"].map((s) => `${p}${s}`);
+const NEXT_PAGES = ["orders", "cart", "billing", "account", "search", "help"].map((d) => `src/app/${d}/page.tsx`);
+const GROUP_PAGES = ["(shop)/cart", "(shop)/orders", "(shop)/wishlist", "(shop)/users", "(shop)/audit", "(shop)/roles"].map(
+  (d) => `src/app/${d}/page.tsx`,
+);
+const PAGES_ROUTER = ["home", "about", "pricing", "blog", "careers", "contact"].map((d) => `src/pages/${d}.tsx`);
+const REMIX_ROUTES = ["_index", "orders", "orders.$id", "cart", "account", "settings"].map((d) => `app/routes/${d}.tsx`);
+const EXPRESS_ROUTES = ["orders", "users", "carts", "payments", "reports", "health"].map((d) => `src/routes/${d}.ts`);
+const NX_CALLERS = [
+  "apps/web/src/orders/list.ts",
+  "apps/web/src/cart/view.ts",
+  "apps/web/src/home/feed.ts",
+  "apps/admin/src/users/table.ts",
+  "apps/admin/src/audit/log.ts",
+  "apps/admin/src/roles/edit.ts",
+];
+
+const NX_LIBS = ["orders", "cart", "users", "audit", "roles", "search"].map((n) => `libs/feature/${n}`);
+
+function routedTarget(files: Array<[string, string]>, target: string, prefix: string, callers: readonly string[]): void {
+  files.push([target, runtimeModule(EIGHT(prefix), 15)]);
+  for (const [i, from] of callers.entries()) files.push(caller(from, target, EIGHT(prefix)[i] ?? `${prefix}A`));
+}
+
+const ROUTED_TARGETS: ReadonlyArray<[string, string]> = [
+  ["Next app router pages", "src/lib/server.ts"],
+  ["Next route groups with @/ alias imports", "src/lib/data.ts"],
+  ["Next pages router", "src/lib/pagesKit.ts"],
+  ["Remix routes", "app/models/account.server.ts"],
+  ["Express routes", "src/services/core.ts"],
+  ["an Nx library used by two Nx apps", "libs/shared/data-access/src/lib/client.ts"],
+  ["an Nx library used by other Nx libraries", "libs/shared/util/src/lib/format.ts"],
+];
+
 const SIX = (p: string): string[] => ["A", "B", "C", "D", "E", "F"].map((s) => `${p}${s}`);
 const FOREIGN = ["src/alpha", "src/beta", "src/gamma", "src/delta", "src/epsilon", "src/zeta"];
 
@@ -124,6 +162,21 @@ describe(RULE_ID, () => {
     files.push(caller("src/beta/jobs.ts", "src/kernel/jobsCore.ts", "jobB"));
     files.push(caller("scripts/rebuild/jobC.ts", "src/kernel/jobsCore.ts", "jobC"));
     files.push(caller("tools/audit/jobD.ts", "src/kernel/jobsCore.ts", "jobD"));
+
+    writeFile(tmp, "tsconfig.json", JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@/*": ["./src/*"] } } }));
+    routedTarget(files, "src/lib/server.ts", "srv", NEXT_PAGES);
+    files.push(["src/lib/data.ts", runtimeModule(EIGHT("dat"), 15)]);
+    for (const [i, from] of GROUP_PAGES.entries()) files.push(aliasCaller(from, "@/lib/data", EIGHT("dat")[i] ?? "datA"));
+    routedTarget(files, "src/lib/pagesKit.ts", "pgk", PAGES_ROUTER);
+    routedTarget(files, "app/models/account.server.ts", "acc", REMIX_ROUTES);
+    routedTarget(files, "src/services/core.ts", "cor", EXPRESS_ROUTES);
+    writeFile(tmp, "libs/shared/data-access/project.json", JSON.stringify({ name: "shared-data-access", projectType: "library" }));
+    writeFile(tmp, "apps/web/project.json", JSON.stringify({ name: "web", projectType: "application" }));
+    writeFile(tmp, "apps/admin/project.json", JSON.stringify({ name: "admin", projectType: "application" }));
+    routedTarget(files, "libs/shared/data-access/src/lib/client.ts", "nxc", NX_CALLERS);
+    writeFile(tmp, "libs/shared/util/project.json", JSON.stringify({ name: "shared-util" }));
+    for (const dir of NX_LIBS) writeFile(tmp, `${dir}/project.json`, JSON.stringify({ name: path.posix.basename(dir) }));
+    routedTarget(files, "libs/shared/util/src/lib/format.ts", "fmt", NX_LIBS.map((d) => `${d}/src/index.ts`));
 
     const schemaConsts: string[] = [];
     for (const name of SIX("Stock")) {
@@ -239,6 +292,10 @@ describe(RULE_ID, () => {
 
   test("ignores a module used by a single other feature", () => {
     expect(flagged.has("src/kernel/oneConsumer.ts")).toBe(false);
+  });
+
+  test.each(ROUTED_TARGETS)("flags a grab-bag used by separate features under %s", (_label, file) => {
+    expect(flagged.has(file)).toBe(true);
   });
 
   test.each(NAME_CASES.map(([label, base], i) => [label, nameCaseFile(i, base)]))(
