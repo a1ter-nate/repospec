@@ -29,6 +29,7 @@ const WRITE_OPTION_KEYS = new Set([
   "cache",
   "mode",
 ]);
+const STORE_SET_RECEIVER_RE = /(?:^|\.)(?:\w*(?:Store|Repo|Repository|Dao|Collection)|db)\.set$/;
 const DERIVE_FN_RE = /^(?:derive|compute|response|resolve|overlay|project|calculate)[A-Z]/;
 
 function lineOf(sf: ts.SourceFile, node: ts.Node): number {
@@ -169,7 +170,7 @@ export function extractFieldEventsFromSource(
         if (!entity) return;
         const fn = enclosingFnName(node);
         const isTx = /commit|transaction/i.test(exprText);
-        const isKeyedSet = /(?:^|\.)set$/.test(exprText);
+        const isKeyedSet = /(?:^|\.)set$/.test(exprText) && !STORE_SET_RECEIVER_RE.test(exprText);
         for (const [argIdx, arg] of node.arguments.entries()) {
           if (!ts.isObjectLiteralExpression(arg) || (isKeyedSet && argIdx > 0)) continue;
           const propKeys: string[] = [];

@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { collectFunctionSteps } from "./effectSteps/collect.ts";
-import { buildStepScope, hasRealTimeBound, type StepScope } from "./effectSteps/stepScope.ts";
+import { buildStepScope, type StepScope } from "./effectSteps/stepScope.ts";
 import { isProvisioningCall } from "./effectSteps/guards.ts";
 import type {
   DeclarativeFlowAnchor,
@@ -15,7 +15,7 @@ const TEST_FILE_RE = /(?:__tests__|\.test\.|\.spec\.|(?:^|\/)tests?\/|fixtures\/
 const FRONTEND_OR_SCRIPT_RE = /\.(?:tsx|jsx)$|(?:^|\/)(?:wwwroot|public|static|assets|client|components|pages|ui|browser|scripts|tools|cli|e2e)\//i;
 const NONCRITICAL_IO_RE = /(?:capture|timezone|geocode|analytics|telemetry|audit|diagnostic|metrics|logEvent)/i;
 const WEBHOOK_RE = /webhook/i;
-const STORE_RECEIVER_RE = /(?:store|repo|repository|db|dao|model|table|collection|service)s?$/i;
+const STORE_RECEIVER_RE = /(?:store|repo|repository|db|dao|model|table|collection)s?$/i;
 const WEBHOOK_INTAKE_RE = /(?:receive|process|handle|persist|store|save|record|ingest|verify|construct)/i;
 const POLL_NAME_RE = /\b(?:getUpdates|poll(?:er|ing|s)?|heartbeat|check_?in|syncStatus|fetchUpdates)\b/i;
 const WRITE_HANDLER_PREFIX_RE =
@@ -31,17 +31,6 @@ function isWriteStep(s: FlowStep): boolean {
 
 function normResource(r: string): string {
   return r.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/s$/, "");
-}
-
-function sameCollection(del: FlowStep, write: FlowStep): boolean {
-  if (!del.resource || !write.resource) return false;
-  const wanted = normResource(write.resource);
-  return del.resource.split(":").some((seg) => normResource(seg) === wanted);
-}
-
-function pairsWithInvalidation(del: FlowStep, write: FlowStep): boolean {
-  if (write.index < del.index) return sameCollection(del, write);
-  return !del.resource || !write.resource || sameCollection(del, write);
 }
 
 function nameWords(name: string): string[] {
@@ -97,10 +86,13 @@ export function detectFlowHazards(
   }
 
   const writes = steps.filter(isWriteStep);
+  const collections = new Set(writes.flatMap((w) => (w.resource ? [normResource(w.resource)] : [])));
   for (const db of steps.filter((s) => s.op === "cache_del")) {
-    const paired = writes.filter((w) => pairsWithInvalidation(db, w));
-    const laterWrite = paired.find((w) => w.index > db.index);
-    if (!laterWrite || paired.some((w) => w.index < db.index)) continue;
+    const matched = (db.resource?.split(":") ?? []).map(normResource).filter((seg) => collections.has(seg));
+    const later = writes.filter((w) => w.index > db.index);
+    const laterWrite =
+      matched.length === 0 ? later[0] : later.find((w) => w.resource !== undefined && matched.includes(normResource(w.resource)));
+    if (!laterWrite) continue;
     hazards.push({
       kind: "invalidate_before_write",
       severity: "error",
@@ -240,8 +232,7 @@ export function extractWorkFlowsFromSource(
   const isBoundedCallee = (name: string): boolean => {
     let hit = boundedCallee.get(name);
     if (hit === undefined) {
-      const text = ctx.calleeBodyText(name);
-      hit = text !== undefined && hasRealTimeBound(text);
+      hit = ctx.calleeHasTimeBound(name);
       boundedCallee.set(name, hit);
     }
     return hit;

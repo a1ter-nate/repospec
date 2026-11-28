@@ -1,14 +1,9 @@
 import ts from "typescript";
 import type { FlowEffectKind, FlowLane, FlowStep } from "../types.ts";
 import type { StepScope } from "./stepScope.ts";
-import {
-  callNameOf,
-  isBoundedCall,
-  isProvisioningCall,
-  resourceOfCall,
-  throttleFieldsOf,
-  writtenKeysOf,
-} from "./guards.ts";
+import { callNameOf } from "./ast.ts";
+import { isBoundedCall, isProvisioningCall, resourceOfCall } from "./guards.ts";
+import { type GuardSpec, isThrottledWrite } from "./throttle.ts";
 
 const REQ_BODY_PARSE_RE = /(?:^|\.)(?:readJson|parseJson|parseBody|json|text|formData|arrayBuffer)$/i;
 const WRITE_NAME_RE =
@@ -136,7 +131,7 @@ interface WalkState {
   responseSent: boolean;
   parallelSeq: number;
   scopeSeq: number;
-  guards: Set<string>[];
+  guards: GuardSpec[];
 }
 
 export function collectFunctionSteps(
@@ -208,16 +203,8 @@ export function collectFunctionSteps(
     const resource = resourceOfCall(callExpr, op, aliases);
     if (resource) step.resource = resource;
     if (isBoundedCall(callExpr)) step.bounded = true;
-    if ((op === "db_write" || op === "tx_commit") && ws.guards.length > 0) {
-      const keys = writtenKeysOf(callExpr);
-      if (keys.some((k) => ws.guards.some((g) => g.has(k)))) step.guard = "branch";
-    }
-  };
-
-  const pushGuard = (cond: ts.Expression): boolean => {
-    const names = throttleFieldsOf(cond, aliases, ctx.localBodies);
-    if (names) ws.guards.push(names);
-    return names !== null;
+    const isWrite = op === "db_write" || op === "tx_commit";
+    if (isWrite && ws.guards.some((g) => isThrottledWrite(g, callExpr, aliases, ctx.localBodies))) step.guard = "branch";
   };
 
   const visit = (
@@ -236,7 +223,7 @@ export function collectFunctionSteps(
       for (const stmt of node.statements) {
         visit(stmt, inCatchTry, curScope, [], parallelGroup, node);
         if (ts.isIfStatement(stmt) && !stmt.elseStatement && EARLY_EXIT_RE.test(stmt.thenStatement.getText(sf))) {
-          pushGuard(stmt.expression);
+          ws.guards.push({ cond: stmt.expression, mode: "exit" });
         }
         if (ts.isIfStatement(stmt) || isLoopStatement(stmt) || ts.isSwitchStatement(stmt)) {
           if (isLoopStatement(stmt) || ts.isSwitchStatement(stmt) || EARLY_EXIT_RE.test(stmt.getText(sf))) {
@@ -251,14 +238,16 @@ export function collectFunctionSteps(
 
     if (ts.isIfStatement(node)) {
       visit(node.expression, inCatchTry, scopeId, [], parallelGroup, node);
-      const guarded = pushGuard(node.expression);
       ws.scopeSeq += 1;
+      ws.guards.push({ cond: node.expression, mode: "then" });
       visit(node.thenStatement, inCatchTry, ws.scopeSeq, [], parallelGroup, node);
+      ws.guards.pop();
       if (node.elseStatement) {
         ws.scopeSeq += 1;
+        ws.guards.push({ cond: node.expression, mode: "else" });
         visit(node.elseStatement, inCatchTry, ws.scopeSeq, [], parallelGroup, node);
+        ws.guards.pop();
       }
-      if (guarded) ws.guards.pop();
       if (EARLY_EXIT_RE.test(node.thenStatement.getText(sf))) {
         pushStep("guard:early-return", "call", "handler", lineOf(sf, node), false, scopeId, parallelGroup);
       }
@@ -268,12 +257,14 @@ export function collectFunctionSteps(
     if (ts.isConditionalExpression(node)) {
       visit(node.condition, inCatchTry, scopeId, [], parallelGroup, node);
       addTaint(targetNames, findDepSteps(node.condition));
-      const guarded = pushGuard(node.condition);
       ws.scopeSeq += 1;
+      ws.guards.push({ cond: node.condition, mode: "then" });
       visit(node.whenTrue, inCatchTry, ws.scopeSeq, targetNames, parallelGroup, node);
+      ws.guards.pop();
       ws.scopeSeq += 1;
+      ws.guards.push({ cond: node.condition, mode: "else" });
       visit(node.whenFalse, inCatchTry, ws.scopeSeq, targetNames, parallelGroup, node);
-      if (guarded) ws.guards.pop();
+      ws.guards.pop();
       return;
     }
 
@@ -330,10 +321,13 @@ export function collectFunctionSteps(
       }
       if (isShortCircuitOp(node.operatorToken.kind)) {
         visit(node.left, inCatchTry, scopeId, targetNames, parallelGroup, node);
-        const guarded = pushGuard(node.left);
+        const kind = node.operatorToken.kind;
         ws.scopeSeq += 1;
+        if (kind !== ts.SyntaxKind.QuestionQuestionToken) {
+          ws.guards.push({ cond: node.left, mode: kind === ts.SyntaxKind.AmpersandAmpersandToken ? "then" : "else" });
+        }
         visit(node.right, inCatchTry, ws.scopeSeq, targetNames, parallelGroup, node);
-        if (guarded) ws.guards.pop();
+        if (kind !== ts.SyntaxKind.QuestionQuestionToken) ws.guards.pop();
         return;
       }
     }

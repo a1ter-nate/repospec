@@ -317,6 +317,88 @@ export async function saveReminder(req: any, res: any) {
   res.json({ ok: true });
 }
 `,
+  "src/controller/visitTouch.ts": `const VISIT_IDLE_MS = 900_000;
+const GRACE = 60_000;
+function isOnline(agent: { seenAt: number }): boolean {
+  return Date.now() - agent.seenAt <= GRACE;
+}
+export async function checkin(req: any, res: any) {
+  const now = Date.now();
+  const visit = await visitStore.getVisit(req.body.id);
+  if (now - visit.lastTouchAt < VISIT_IDLE_MS) await visitStore.updateVisit(visit.id, { lastTouchAt: now });
+  const agent = await agentStore.getAgent(req.body.agentId);
+  if (isOnline(agent)) await agentStore.updateAgent(agent.id, { seenAt: Date.now() });
+  res.status(200).json({ ok: true });
+}
+`,
+  "src/controller/kioskSchema.ts": `export async function fetchUpdates(req: any, res: any) {
+  const { layoutEpoch } = req.body;
+  const kiosk = await kioskStore.getKiosk(req.body.id);
+  if (req.body.layoutEpoch !== kiosk.layoutEpoch) return res.status(409).json({ error: "schema" });
+  await kioskStore.updateKiosk(kiosk.id, { layoutEpoch, pingedAt: Date.now() });
+  res.status(200).json({ ok: true });
+}
+`,
+  "src/controller/routeSave.ts": `async function geocodeLongSignal(id: string) {
+  return await geocodeCity(id, { signal: AbortSignal.timeout(10_000) });
+}
+async function geocodeLongAbort(id: string) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  try {
+    return await geocodeCity(id, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+export async function saveRoute(req: any, res: any) {
+  await routeStore.updateRoute(req.params.id, req.body);
+  await geocodeLongSignal(req.params.id);
+  await geocodeLongAbort(req.params.id);
+  res.json({ ok: true });
+}
+`,
+  "src/handlers/profileSave.ts": `export async function saveProfileHandler(uid: string, patch: Record<string, unknown>) {
+  await cache.del(\`profile:\${uid}\`);
+  await db.collection("users").doc(uid).update(patch);
+}
+`,
+  "src/handlers/orderRefund.ts": `export async function refundOrderHandler(id: string) {
+  await db.collection("orders").doc(id).update({ state: "reversing" });
+  await cache.del(\`orders:\${id}\`);
+  await refunds.issueRefund(id);
+  await db.collection("orders").doc(id).update({ state: "reversed" });
+}
+`,
+  "src/handlers/clients.ts": `import { Kafka } from "kafkajs";
+import { Resend } from "resend";
+export const broker = new Kafka({ clientId: "acme-clients", brokers: ["broker:9092"] });
+export const mailer = new Resend("re_test");
+`,
+  "src/handlers/digestQueue.ts": `import { mailer } from "./clients";
+export async function queueDigestHandler(id: string) {
+  await bus.publish("digests", id);
+  await mailer.createQueue({ id });
+}
+`,
+  "src/controller/orderCapture.ts": `export async function captureOrder(req: any, res: any) {
+  await orderStore.updateOrder(req.params.id, { state: "held" });
+  await analyticsService.recordCapture({ event: "order" });
+  res.json({ ok: true });
+}
+`,
+  "src/controller/rewards.ts": `export async function grantReward(id: string) {
+  await orderStore.set(id, { rewardLevel: "gold" });
+}
+`,
+  "src/service/rewardReset.ts": `export async function resetReward(id: string) {
+  await orderStore.set(id, { rewardLevel: "none" });
+}
+`,
+  "src/jobs/rewardNightly.ts": `export async function nightlyReward(id: string) {
+  await orderStore.set(id, { rewardLevel: "silver" });
+}
+`,
   };
 }
 
@@ -352,6 +434,14 @@ const CASES: ReadonlyArray<readonly [string, string, readonly string[]]> = [
   ["invalidate_before_write", "src/handlers/memberSave.ts", ["saveMemberHandler: cache.del", "renameMemberHandler: cache.del"]],
   ["blocking_noncritical_io", "src/controller/nudges.ts", ["saveReminder: slack.postDeadlineReminder", "saveReminder: geocodeWithinBudget", "saveReminder: axios.post"]],
   ["blocking_noncritical_io", "src/controller/chargeEvents.ts", ["captureCharge2: posthog.recordCapture"]],
+  ["write_on_poll", "src/controller/visitTouch.ts", ["checkin: visitStore.updateVisit", "checkin: agentStore.updateAgent"]],
+  ["write_on_poll", "src/controller/kioskSchema.ts", ["fetchUpdates: kioskStore.updateKiosk"]],
+  ["blocking_noncritical_io", "src/controller/routeSave.ts", ["saveRoute: geocodeLongSignal", "saveRoute: geocodeLongAbort"]],
+  ["invalidate_before_write", "src/handlers/profileSave.ts", ["saveProfileHandler: cache.del"]],
+  ["invalidate_before_write", "src/handlers/orderRefund.ts", ["refundOrderHandler: cache.del"]],
+  ["notify_before_commit", "src/handlers/digestQueue.ts", ["queueDigestHandler: bus.publish"]],
+  ["blocking_noncritical_io", "src/controller/orderCapture.ts", ["captureOrder: analyticsService.recordCapture"]],
+  ["multi_writer_unowned_field", "src/controller/rewards.ts", ["orders.rewardLevel (3 writer files)"]],
 ];
 
 beforeAll(() => {
