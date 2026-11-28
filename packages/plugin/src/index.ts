@@ -22,6 +22,7 @@ export const Plugin = {
 export * from "./coverage.ts";
 export * from "./domains.ts";
 export * from "./errors.ts";
+export * from "./generatorInfo.ts";
 export * from "./moduleFacts.ts";
 export * from "./schema.ts";
 export * from "./specUtils.ts";

@@ -4,7 +4,16 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 if (typeof globalThis.Bun === "undefined") {
-  process.stderr.write("RepoSpec requires Bun >= 1.2 (https://bun.sh)\n");
+  process.stderr.write(
+    `repospec requires Bun >= 1.2 (running under Node ${process.version}). ` +
+      "Install Bun from https://bun.sh and run with 'bunx repospec ...' or 'bun x repospec ...'.\n",
+  );
+  process.exit(1);
+}
+
+const [bunMajor = 0, bunMinor = 0] = globalThis.Bun.version.split(".").map(Number);
+if (bunMajor < 1 || (bunMajor === 1 && bunMinor < 2)) {
+  process.stderr.write(`repospec requires Bun >= 1.2 (found ${globalThis.Bun.version}). Run 'bun upgrade'.\n`);
   process.exit(1);
 }
 

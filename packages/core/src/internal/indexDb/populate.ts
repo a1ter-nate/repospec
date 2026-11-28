@@ -16,7 +16,7 @@ import type {
   StateMachineRecord,
   UnitDescriptor,
 } from "@repospec/plugin";
-import { resolveCoveragePctForFile, resolveLayerSemantics } from "@repospec/plugin";
+import { resolveCoveragePctForFile, resolveGeneratorInfo, resolveLayerSemantics } from "@repospec/plugin";
 import { initIndexDbSchema } from "./ddl.ts";
 
 interface PopulateParams {
@@ -52,6 +52,7 @@ function insertCoreEntities(db: Database, p: PopulateParams, effectiveUnits: Uni
   insertMeta.run("repoName", p.repoName);
   insertMeta.run("commitSha", p.commitSha ?? "");
   insertMeta.run("scopeRootRel", p.scopeRootRel);
+  insertMeta.run("generatorVersion", resolveGeneratorInfo().version);
 
   const insertUnit = db.prepare(
     "INSERT OR IGNORE INTO units (id, name, slug, dir, ecosystem, kind, archetype, layer_policy, has_persistence_layer, has_integration_layer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

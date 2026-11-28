@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { CliUsageError } from "@repospec/plugin";
+import { CliUsageError, resolveGeneratorInfo } from "@repospec/plugin";
 import { Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
 import {
@@ -99,26 +99,6 @@ export type ReportCommandResult =
       issueUrl: string;
       urlTruncated: boolean;
     };
-
-function readToolVersion(): string {
-  const candidates = [
-    path.resolve(import.meta.dir, "../../../package.json"),
-    path.resolve(import.meta.dir, "../../package.json"),
-    path.resolve(import.meta.dir, "../package.json"),
-  ];
-  for (const p of candidates) {
-    if (!fs.existsSync(p)) continue;
-    try {
-      const parsed = JSON.parse(fs.readFileSync(p, "utf8")) as { name?: string; version?: string };
-      if (parsed.name === "repospec" && typeof parsed.version === "string" && parsed.version.length > 0) {
-        return `repospec@${parsed.version}`;
-      }
-    } catch {
-      continue;
-    }
-  }
-  return "repospec@5.0.1";
-}
 
 function normalizeKind(raw?: string): ReportKind {
   if (raw === "fp" || raw === "fn" || raw === "crash" || raw === "bug") return raw;
@@ -222,7 +202,7 @@ export function buildReportEntry(opts: ReportCommandOptions): ToolFeedbackEntry 
 
   return {
     schemaVersion: 1,
-    tool: readToolVersion(),
+    tool: `repospec@${resolveGeneratorInfo().version}`,
     runtime,
     platform: `${process.platform}/${process.arch}`,
     kind,
