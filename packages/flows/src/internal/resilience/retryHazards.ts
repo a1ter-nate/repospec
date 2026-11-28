@@ -45,13 +45,26 @@ function identifiersIn(text: string): Set<string> {
   return new Set(text.match(BARE_IDENT_RE) ?? []);
 }
 
-function callsItself(code: string, fn: FunctionSpan, bodyOpenAt: number): boolean {
-  for (const m of code.slice(bodyOpenAt, fn.end).matchAll(CALLEE_RE)) if (m[1] === fn.name) return true;
+const STEPPED_ARG_RE = /(?<![\w$.])[\w$]*(?:attempt|retr|count|tries|left|remaining)[\w$]*\s*[+-]\s*1\b|(?:\+\+|--)\s*[\w$]*(?:attempt|retr|count|tries|left|remaining)/i;
+const DELAY_SERIES_RE = /\bof\s+[\w$.]*(?:delay|backoff|wait|interval|schedule)[\w$]*/i;
+
+function retriesItself(src: ScannedSource, fn: FunctionSpan, bodyOpenAt: number): boolean {
+  for (const m of src.code.slice(bodyOpenAt, fn.end).matchAll(CALLEE_RE)) {
+    if (m[1] !== fn.name) continue;
+    const open = bodyOpenAt + (m.index ?? 0) + m[0].length - 1;
+    const close = src.closeOf(open);
+    if (close > open && STEPPED_ARG_RE.test(src.code.slice(open, close))) return true;
+  }
   return false;
 }
 
 function isRetryLoop(header: string, loadBody: () => string): boolean {
-  if (/^\(\s*(?:const|let|var)?\s*[^;]*\s(?:of|in)\s/.test(header)) return RETRY_WORD_RE.test(header);
+  if (/^\(\s*(?:const|let|var)?\s*[^;]*\s(?:of|in)\s/.test(header)) {
+    if (RETRY_WORD_RE.test(header)) return true;
+    if (!DELAY_SERIES_RE.test(header)) return false;
+    const body = loadBody();
+    return CATCH_RE.test(body) && PAUSE_RE.test(body);
+  }
   if (RETRY_WORD_RE.test(header)) return true;
   const counted = /^\(\s*(?:let|var)?\s*([A-Za-z_$][\w$]*)\s*=\s*\d+\s*;\s*\1\s*<=?\s*(\d+)\s*;/.exec(header);
   if (counted) {
@@ -106,9 +119,9 @@ function uncappedRetryScopes(src: ScannedSource, fns: readonly FunctionSpan[]): 
     if (close > open) scopes.push({ start: open, end: close, how: `${m[1] ?? "retry"}()` });
   }
   for (const fn of fns) {
-    if (!fn.name || !RETRY_WORD_RE.test(fn.name)) continue;
+    if (!fn.name) continue;
     const bodyOpenAt = code.indexOf("{", fn.start);
-    if (callsItself(code, fn, bodyOpenAt)) scopes.push({ start: bodyOpenAt, end: fn.end, how: `recursive ${fn.name}()` });
+    if (retriesItself(src, fn, bodyOpenAt)) scopes.push({ start: bodyOpenAt, end: fn.end, how: `recursive ${fn.name}()` });
   }
   return scopes;
 }

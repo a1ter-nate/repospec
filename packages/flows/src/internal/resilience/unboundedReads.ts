@@ -2,6 +2,7 @@ import type { FlowHazard } from "../types.ts";
 import type { ScannedSource } from "./codeScan.ts";
 
 const BOUND_RE = /\b(?:limit|take|first|last|pageSize|page_size|maxResults|max_results|per_page|perPage|cursor|nextToken|next_token|offset|skip|top|startAfter|startAt|endBefore|limitToLast|count)\b|\bslice\s*\(/i;
+const STORAGE_REF_ARG_RE = /^\s*(?:ref\s*\(|[\w$]*(?:storageRef|StorageRef|folderRef|FolderRef|dirRef|DirRef)\b|[\w$]*\.ref\s*\()/;
 const LIST_CALL_RE = /(?<![\w$])(findMany|fetch_all|listAll|getAll)\s*\(/g;
 const SELECT_ALL_RE = /\bSELECT\s+\*\s+FROM\s+[A-Za-z0-9_."]+/gi;
 const COLLECTION_HEAD_RE = /(?:\.collection|\.collectionGroup|(?<![\w$.])collectionGroup)\s*\(/g;
@@ -36,9 +37,10 @@ function listCalls(src: ScannedSource): Unbounded[] {
     const close = src.closeOf(open);
     if (close < 0) continue;
     const args = src.code.slice(open + 1, close);
-    if ((name === "getAll" || name === "listAll") && args.trim() !== "") continue;
+    const storageList = name === "listAll" && STORAGE_REF_ARG_RE.test(args);
+    if ((name === "getAll" || name === "listAll") && args.trim() !== "" && !storageList) continue;
     if (BOUND_RE.test(args)) continue;
-    hits.push({ index: m.index ?? 0, token: name });
+    hits.push({ index: m.index ?? 0, token: storageList ? "listAll(storage ref)" : name });
   }
   return hits;
 }

@@ -185,7 +185,7 @@ describe("ddia:cloud-resilience-hazards exemptions stay narrow (review)", () => 
     ["a token-minting path is not a read", "src/retry/mintTokenPath.ts", [3]],
     ["an unbounded loop that catches and sleeps is a retry loop", "src/retry/whileTrueCatchSleep.ts", [5]],
     ["a small-bounded while loop that catches and sleeps is a retry loop", "src/retry/whileFlagBounded.ts", [7]],
-    ["a read-named caller over a transport POST is a read", "src/retry/readNamedTransport.ts", []],
+    ["a read-named caller does not exempt a transport POST", "src/retry/readNamedTransport.ts", [2]],
     ["a read-named caller with a create verb over a transport POST is still a write", "src/retry/getOrCreateTransport.ts", [2]],
     ["a counted loop above ten iterations is not a retry loop", "src/retry/longCountedLoop.ts", []],
   ];
