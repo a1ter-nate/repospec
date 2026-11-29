@@ -1,13 +1,12 @@
 #!/usr/bin/env bun
 import fs from "node:fs";
 import path from "node:path";
-import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { formatReportHintFooter, repospecCommand } from "@repospec/cli";
+import { BunServices } from "@effect/platform-bun";
+import { runRepospecCli, type CliIo } from "@repospec/cli";
 import { runGenerateRepoSpec, type GenerateResult } from "@repospec/core";
 import { RepospecLive } from "@repospec/core/effect";
 import type { StorageMode } from "@repospec/plugin";
-import { Effect, Exit, Layer } from "effect";
-import { Command } from "effect/cli";
+import { Layer } from "effect";
 
 function readPackageVersion(): string {
   const candidates = [
@@ -34,20 +33,19 @@ export function generateRepoSpec(
   return runGenerateRepoSpec(repoDir, storageMode, dbOutPath);
 }
 
+export async function runCli(argv: readonly string[], io?: CliIo): Promise<number> {
+  return runRepospecCli({
+    argv,
+    version: readPackageVersion(),
+    layer: Layer.mergeAll(BunServices.layer, RepospecLive) as Layer.Layer<never>,
+    io,
+  });
+}
+
 export function runCliMain(): void {
-  const cliLayer = Layer.mergeAll(BunServices.layer, RepospecLive);
-  const program = Command.run(repospecCommand, { version: readPackageVersion() }).pipe(
-    Effect.onExit((exit) =>
-      Exit.isFailure(exit) && !process.argv.includes("--json")
-        ? Effect.sync(() => {
-            const sub = process.argv.slice(2, 4).join(" ") || "<cmd>";
-            console.error(`${formatReportHintFooter(undefined, undefined, "crash")} --command "repospec ${sub}"`);
-          })
-        : Effect.void,
-    ),
-    Effect.provide(cliLayer),
-  );
-  BunRuntime.runMain(program);
+  void runCli(process.argv.slice(2)).then((code) => {
+    process.exitCode = code;
+  });
 }
 
 if (import.meta.main) {

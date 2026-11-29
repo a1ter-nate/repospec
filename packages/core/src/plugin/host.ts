@@ -178,7 +178,7 @@ function evaluateIndexDb(params: {
     const verification = queryVerificationCoverage(db, invariants, params.realCoverage);
     return { invariants, entities, surfaces, verification };
   } finally {
-    db.close();
+    db.close(true);
   }
 }
 

@@ -53,5 +53,6 @@
     "packages/plugins/*/tests/**/*.ts",
     "examples/plugins/*/src/**/*.ts",
     "tests/**/*.ts"
-  ]
+  ],
+  "exclude": ["tests/fixtures/**"]
 }

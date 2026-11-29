@@ -1,3 +1,5 @@
+import os from "node:os";
+import fs from "node:fs";
 import path from "node:path";
 import { diffFactSets, queryFactsFromDb, runGenerateRepoSpec, serializeSpec, createPluginHost, type PluginOperation } from "@repospec/core";
 import { ejectJellywareTarget, parseEjectTarget } from "@repospec/core/eject";
@@ -8,6 +10,8 @@ import { CliUsageError } from "@repospec/plugin";
 import { runCommitDiffWorktrees } from "@repospec/plugin-studio";
 import { Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { examplesFor } from "./cliExamples.ts";
+import { CliParams, requireGitRange, runtimeFailure } from "./cliParams.ts";
 
 const printJson = (value: unknown): Effect.Effect<void> =>
   Effect.sync(() => {
@@ -29,13 +33,15 @@ export function buildPluginOperations(pluginArg?: string, disableArg?: string): 
   return ops;
 }
 
+const EJECT_TARGETS = ["show-me", "report", "ci", "extractor", "facts", "rule", "all"] as const;
+
 export const scanCmd = Command.make(
   "scan",
   {
-    repoDir: Argument.withDefault(Argument.String("repoDir"), "."),
-    out: Flag.optional(Flag.String("out")),
-    plugin: Flag.optional(Flag.String("plugin")),
-    disablePlugin: Flag.optional(Flag.String("disable-plugin")),
+    repoDir: CliParams.repoDirOrCwd("repoDir", "Repository root to scan"),
+    out: CliParams.outFlag("<repo>/.repospec"),
+    plugin: CliParams.pluginFlag(),
+    disablePlugin: CliParams.disablePluginFlag(),
   },
   (cfg) =>
     Effect.gen(function* () {
@@ -62,7 +68,7 @@ export const scanCmd = Command.make(
                   await host.dispose();
                 }
               },
-              catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
+              catch: runtimeFailure,
             })
           : yield* generateRepoSpecEffect(absRepo, "artifact", sqliteOut);
       yield* repoFs.writeText(specOut, serializeSpec(res.spec));
@@ -78,16 +84,26 @@ export const scanCmd = Command.make(
         },
       });
     }),
-).pipe(Command.withDescription("Run kernel scan + storage primitives only (IR + SQLite + custom facts, zero HTML UI)."));
+).pipe(
+  Command.withDescription("Run kernel scan + storage primitives only (IR + SQLite + custom facts, zero HTML UI)."),
+  Command.withExamples(examplesFor("scan")),
+);
 
 export const factsCmd = Command.make(
   "facts",
   {
-    target: Argument.withDefault(Argument.String("dbOrRepo"), "."),
-    kind: Flag.optional(Flag.String("kind")),
-    file: Flag.optional(Flag.String("file")),
-    diff: Flag.optional(Flag.String("diff")),
-    limit: Flag.withDefault(Flag.Int("limit"), 500),
+    target: Argument.String("dbOrRepo").pipe(
+      Argument.withDescription("A repospec.sqlite file or generate --out folder, or a repository root to scan on the fly (default: current directory)"),
+      Argument.withDefault("."),
+      Argument.map((p) => (CliParams.isFile(path.join(p, "repospec.sqlite")) ? path.join(p, "repospec.sqlite") : p)),
+      Argument.filter((p) => fs.existsSync(p), (p) => `an existing repospec.sqlite file or repository folder (got ${path.resolve(p)})`),
+    ),
+    kind: Flag.optional(Flag.String("kind")).pipe(Flag.withDescription("Only facts of this kind, e.g. feature_flag")),
+    file: Flag.optional(Flag.String("file")).pipe(Flag.withDescription("Only facts found in this repo-relative file")),
+    diff: Flag.optional(Flag.String("diff")).pipe(Flag.withDescription("Git range to diff facts across, e.g. HEAD~1..HEAD")),
+    limit: Flag.withDefault(Flag.Int("limit").pipe(Flag.filter((n) => n >= 1, () => "a positive number")), 500).pipe(
+      Flag.withDescription("Maximum rows to print (default: 500)"),
+    ),
   },
   (cfg) =>
     Effect.gen(function* () {
@@ -96,18 +112,23 @@ export const factsCmd = Command.make(
       const diffRange = Option.getOrUndefined(cfg.diff);
 
       if (diffRange) {
+        yield* requireGitRange(cfg.target, diffRange, "facts --diff");
         const result = yield* Effect.tryPromise({
           try: async () => {
-            const tmpDb = path.join(path.resolve(cfg.target), ".repospec-facts-diff.sqlite");
-            const { base, head } = await runCommitDiffWorktrees({
-              repoDir: cfg.target,
-              rangeArg: diffRange,
-              headSqliteOut: tmpDb,
-              generateFn: (dir, dbPath) => runGenerateRepoSpec(dir, "artifact", dbPath),
-            });
-            return diffFactSets(base.spec.extensions.facts, head.spec.extensions.facts, kind);
+            const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repospec-facts-diff-"));
+            try {
+              const { base, head } = await runCommitDiffWorktrees({
+                repoDir: cfg.target,
+                rangeArg: diffRange,
+                headSqliteOut: path.join(tmpDir, "head.sqlite"),
+                generateFn: (dir, dbPath) => runGenerateRepoSpec(dir, "artifact", dbPath),
+              });
+              return diffFactSets(base.spec.extensions.facts, head.spec.extensions.facts, kind);
+            } finally {
+              fs.rmSync(tmpDir, { recursive: true, force: true });
+            }
           },
-          catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
+          catch: runtimeFailure,
         });
         yield* printJson(result);
         return;
@@ -134,14 +155,17 @@ export const factsCmd = Command.make(
       );
       yield* printJson(facts);
     }),
-).pipe(Command.withDescription("Query or diff extracted custom facts from repospec.sqlite or a repository."));
+).pipe(
+  Command.withDescription("Query or diff extracted custom facts from repospec.sqlite or a repository."),
+  Command.withExamples(examplesFor("facts")),
+);
 
 export const ejectCmd = Command.make(
   "eject",
   {
-    target: Argument.String("target"),
-    repoDir: Argument.withDefault(Argument.String("repoDir"), "."),
-    force: Flag.withDefault(Flag.Boolean("force"), false),
+    target: Argument.Literals("target", EJECT_TARGETS).pipe(Argument.withDescription(`What to scaffold: ${EJECT_TARGETS.join(", ")}`)),
+    repoDir: CliParams.repoDirOrCwd("repoDir", "Repository root that receives .repospec/"),
+    force: Flag.withDefault(Flag.Boolean("force"), false).pipe(Flag.withDescription("Overwrite files that already exist")),
   },
   (cfg) =>
     Effect.gen(function* () {
@@ -156,14 +180,17 @@ export const ejectCmd = Command.make(
       const res = ejectJellywareTarget(cfg.repoDir, parsed, cfg.force);
       yield* printJson(res);
     }),
-).pipe(Command.withDescription("Scaffold editable jellyware overrides or custom extractors into .repospec/."));
+).pipe(
+  Command.withDescription("Scaffold editable jellyware overrides or custom extractors into .repospec/."),
+  Command.withExamples(examplesFor("eject")),
+);
 
 export const flowsCmd = Command.make(
   "flows",
   {
-    repoDir: Argument.withDefault(Argument.String("repoDir"), "."),
-    out: Flag.optional(Flag.String("out")),
-    traces: Flag.optional(Flag.String("traces")),
+    repoDir: CliParams.repoDirOrCwd("repoDir", "Repository root to trace"),
+    out: Flag.optional(Flag.String("out")).pipe(Flag.withDescription("Folder for flows.html + flows.json (default: print a summary only)")),
+    traces: CliParams.existingFileFlag("traces", "OpenTelemetry trace export (JSON) to overlay real timings"),
   },
   (cfg) =>
     Effect.gen(function* () {
@@ -176,7 +203,7 @@ export const flowsCmd = Command.make(
             absRepo,
             tracesPath ? { telemetryPath: path.resolve(tracesPath) } : undefined,
           ),
-        catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
+        catch: runtimeFailure,
       });
       const outDirOpt = Option.getOrUndefined(cfg.out);
       let htmlOut: string | null = null;
@@ -211,4 +238,7 @@ export const flowsCmd = Command.make(
         artifacts: htmlOut && jsonOut ? { html: htmlOut, json: jsonOut } : null,
       });
     }),
-).pipe(Command.withDescription("Analyze ordered work flows, data lifecycles, state machines, async handoffs, and DDIA hazards."));
+).pipe(
+  Command.withDescription("Analyze ordered work flows, data lifecycles, state machines, async handoffs, and DDIA hazards."),
+  Command.withExamples(examplesFor("flows")),
+);

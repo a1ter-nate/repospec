@@ -1,19 +1,16 @@
+import fs from "node:fs";
 import path from "node:path";
-import { createPluginHost, runGenerateRepoSpec, serializeSpec } from "@repospec/core";
-import { checkRepoSpecEffect, generateRepoSpecEffect, RepoFs } from "@repospec/core/effect";
-import { buildRepoSpecJsonSchema, CliUsageError, type StorageMode } from "@repospec/plugin";
-import {
-  buildArchTimeline,
-  renderVisualHtml,
-  runCommitDiffWorktrees,
-  type ArchTimelineData,
-  type CommitArchDiff,
-  type ReportCustomization,
-} from "@repospec/plugin-studio";
+import { createPluginHost, runGenerateRepoSpec } from "@repospec/core";
+import { checkRepoSpecEffect } from "@repospec/core/effect";
+import { CliUsageError } from "@repospec/plugin";
+import { renderVisualHtml } from "@repospec/plugin-studio";
 import { runShowMeBundle } from "@repospec/show-me";
 import { Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { examplesFor } from "./cliExamples.ts";
 import { runAggregateCommand, runDiffViewCommand, runServeCommand, runTimelineCommand } from "./cliCommands.ts";
+import { CliParams, quotePath, requireGitRange, runtimeFailure } from "./cliParams.ts";
+import { generateCmd } from "./generateCli.ts";
 import { buildPluginOperations, ejectCmd, factsCmd, flowsCmd, scanCmd } from "./jellyCli.ts";
 import { querySubcommands } from "./queryCli.ts";
 import { formatReportHintFooter, reportCmd } from "./reportCli.ts";
@@ -23,16 +20,33 @@ const printJson = (value: unknown): Effect.Effect<void> =>
     console.log(JSON.stringify(value, null, 2));
   });
 
+const requireServeTarget = (target: string, watching: boolean): Effect.Effect<void, CliUsageError> =>
+  Effect.suspend(() => {
+    const abs = path.resolve(target);
+    if (watching && (!fs.existsSync(abs) || CliParams.isDir(abs))) return Effect.void;
+    const html = CliParams.isDir(abs) ? path.join(abs, "repospec.html") : abs;
+    if (CliParams.isFile(html)) return Effect.void;
+    const looksLikeRepo = CliParams.isDir(abs) && fs.readdirSync(abs).length > 0;
+    const repo = looksLikeRepo ? quotePath(target) : ".";
+    const out = looksLikeRepo || target === "." ? `./out/${path.basename(abs) || "my-repo"}` : quotePath(target);
+    return Effect.fail(
+      new CliUsageError({
+        message: CliParams.isDir(abs) ? `No repospec.html in ${abs}.` : `${abs} does not exist.`,
+        hint: `Generate a Studio first: repospec generate ${repo} --out ${out}, then: repospec serve ${out}. Or rebuild it live from source: repospec serve ${out} --watch ${repo}`,
+      }),
+    );
+  });
+
 const checkCmd = Command.make(
   "check",
   {
-    repoDir: Argument.withDefault(Argument.String("repoDir"), "."),
-    spec: Flag.optional(Flag.String("spec")).pipe(Flag.withDescription("Path to committed repospec.json for SHA-256 drift comparison")),
+    repoDir: CliParams.repoDirOrCwd("repoDir", "Repository root to check"),
+    spec: CliParams.specFileFlag("spec", "Committed spec for SHA-256 drift comparison"),
     allowFail: Flag.withDefault(Flag.Boolean("allow-fail"), false).pipe(Flag.withDescription("Exit 0 even when invariants or CI gates fail")),
     json: Flag.withDefault(Flag.Boolean("json"), true).pipe(Flag.withDescription("Emit machine-readable JSON output (default: true)")),
-    maxPc: Flag.optional(Flag.String("max-pc")).pipe(Flag.withDescription("Optional maximum allowed DSM Propagation Cost (PC%) ratchet threshold")),
-    plugin: Flag.optional(Flag.String("plugin")).pipe(Flag.withDescription("Comma-separated plugin specifiers or paths to load")),
-    disablePlugin: Flag.optional(Flag.String("disable-plugin")).pipe(Flag.withDescription("Comma-separated built-in plugin IDs or selectors to disable")),
+    maxPc: Flag.optional(Flag.Finite("max-pc")).pipe(Flag.withDescription("Fail when DSM Propagation Cost (PC%) exceeds this number, e.g. 25")),
+    plugin: CliParams.pluginFlag(),
+    disablePlugin: CliParams.disablePluginFlag(),
   },
   (cfg) =>
     Effect.gen(function* () {
@@ -54,19 +68,18 @@ const checkCmd = Command.make(
                   await host.dispose();
                 }
               },
-              catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
+              catch: runtimeFailure,
             })
           : yield* checkRepoSpecEffect({
               repoDir: cfg.repoDir,
               specPath: Option.getOrUndefined(cfg.spec),
               allowFail: cfg.allowFail,
             });
-      const maxPcRaw = Option.getOrUndefined(cfg.maxPc);
-      const maxPc = maxPcRaw !== undefined ? Number.parseFloat(maxPcRaw) : undefined;
-      if (maxPc !== undefined && Number.isFinite(maxPc)) {
+      const maxPc = Option.getOrUndefined(cfg.maxPc);
+      if (maxPc !== undefined) {
         const scanRes = yield* Effect.tryPromise({
           try: () => runGenerateRepoSpec(cfg.repoDir, "artifact"),
-          catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
+          catch: runtimeFailure,
         });
         const pcMetric = scanRes.spec.extensions.metrics.find(
           (m) => m.scopeKind === "repo" && m.name === "dsm_propagation_cost_pct",
@@ -74,7 +87,7 @@ const checkCmd = Command.make(
         if (pcMetric !== undefined && pcMetric > maxPc) {
           yield* printJson({ ...summary, ok: false, propagationCostPct: pcMetric, maxPc });
           return yield* Effect.fail(
-            new CliUsageError({ message: `DSM Propagation Cost ${pcMetric}% exceeds --max-pc ${maxPc}%.` }),
+            new CliUsageError({ message: `DSM Propagation Cost ${pcMetric}% exceeds --max-pc ${maxPc}%.`, exitCode: 1, hint: "Untangle module dependencies, or raise --max-pc deliberately." }),
           );
         }
       }
@@ -96,20 +109,29 @@ const checkCmd = Command.make(
         });
       }
       if (!summary.ok) {
-        return yield* Effect.fail(new CliUsageError({ message: "RepoSpec verification check failed." }));
+        return yield* Effect.fail(
+          new CliUsageError({
+            message: "RepoSpec verification check failed.",
+            exitCode: 1,
+            hint: "See failedInvariants above. Use --allow-fail to report without failing, or explain a file with: repospec explain <file> --db <out>",
+          }),
+        );
       }
     }),
-).pipe(Command.withDescription("Evaluate architectural invariants and drift on a repository."));
+).pipe(
+  Command.withDescription("Evaluate architectural invariants and drift on a repository."),
+  Command.withExamples(examplesFor("check")),
+);
 
 const diffViewCmd = Command.make(
   "diff-view",
   {
-    repoDir: Argument.String("repoDir"),
-    range: Argument.optional(Argument.String("range")),
-    out: Flag.optional(Flag.String("out")),
+    repoDir: CliParams.repoDir("repoDir", "Git repository to compare"),
+    range: Argument.optional(Argument.String("range")).pipe(Argument.withDescription("Git range, e.g. HEAD~1..HEAD or main..HEAD (default: HEAD~1..HEAD)")),
+    out: CliParams.outFlag("./out/<repo-name>-diff"),
   },
   (cfg) =>
-    Effect.tryPromise({
+    requireGitRange(cfg.repoDir, Option.getOrUndefined(cfg.range), "diff-view").pipe(Effect.andThen(Effect.tryPromise({
       try: () =>
         runDiffViewCommand({
           repoDir: cfg.repoDir,
@@ -120,23 +142,31 @@ const diffViewCmd = Command.make(
           generateFn: (dir, dbPath) => runGenerateRepoSpec(dir, "artifact", dbPath),
           renderHtmlFn: renderVisualHtml,
         }),
-      catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
-    }),
-).pipe(Command.withDescription("Generate a visual architectural diff Studio bundle."));
+      catch: runtimeFailure,
+    }))),
+).pipe(
+  Command.withDescription("Generate a visual architectural diff Studio bundle."),
+  Command.withExamples(examplesFor("diff-view")),
+);
 
 const serveCmd = Command.make(
   "serve",
   {
-    target: Argument.withDefault(Argument.String("target"), "."),
-    port: Flag.optional(Flag.Int("port")),
-    ollama: Flag.optional(Flag.String("ollama")),
-    watch: Flag.optional(Flag.String("watch")),
-    diff: Flag.withDefault(Flag.Boolean("diff"), false),
-    plugin: Flag.optional(Flag.String("plugin")),
-    disablePlugin: Flag.optional(Flag.String("disable-plugin")),
+    target: Argument.String("target").pipe(
+      Argument.withDescription("A generate --out folder or its repospec.html (default: current directory)"),
+      Argument.withDefault("."),
+    ),
+    port: Flag.optional(Flag.Int("port").pipe(Flag.filter((n) => n >= 0 && n <= 65535, () => "a TCP port between 0 and 65535"))).pipe(
+      Flag.withDescription("Port to listen on (default: 4173, next free port if taken; 0 picks any free port)"),
+    ),
+    ollama: Flag.optional(Flag.String("ollama")).pipe(Flag.withDescription("Local Ollama base URL for the opt-in Ask Local AI button")),
+    watch: CliParams.existingDirFlag("watch", "Repository to watch; the Studio is rebuilt when its files change"),
+    diff: Flag.withDefault(Flag.Boolean("diff"), false).pipe(Flag.withDescription("With --watch, overlay uncommitted changes as an architecture diff")),
+    plugin: CliParams.pluginFlag(),
+    disablePlugin: CliParams.disablePluginFlag(),
   },
   (cfg) =>
-    Effect.tryPromise({
+    requireServeTarget(cfg.target, Option.isSome(cfg.watch)).pipe(Effect.andThen(Effect.tryPromise({
       try: async () => {
         const ops = buildPluginOperations(
           Option.getOrUndefined(cfg.plugin),
@@ -164,19 +194,24 @@ const serveCmd = Command.make(
           renderHtmlFn: (spec, digest, opts) => host.renderStudio({ spec, digest, ...opts }),
         });
       },
-      catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
-    }),
-).pipe(Command.withDescription("Serve RepoSpec Studio with optional live watch and local Ollama proxy."));
+      catch: runtimeFailure,
+    }))),
+).pipe(
+  Command.withDescription("Serve RepoSpec Studio with optional live watch and local Ollama proxy."),
+  Command.withExamples(examplesFor("serve")),
+);
 
 const timelineCmd = Command.make(
   "timeline",
   {
-    repoDir: Argument.String("repoDir"),
-    commits: Flag.withDefault(Flag.Int("commits"), 8),
-    out: Flag.optional(Flag.String("out")),
+    repoDir: CliParams.repoDir("repoDir", "Git repository to walk back through"),
+    commits: Flag.withDefault(Flag.Int("commits").pipe(Flag.filter((n) => n >= 1, () => "a positive number of commits")), 8).pipe(
+      Flag.withDescription("How many recent commits to include (default: 8)"),
+    ),
+    out: CliParams.outFlag("./out/<repo-name>-timeline"),
   },
   (cfg) =>
-    Effect.tryPromise({
+    requireGitRange(cfg.repoDir, "HEAD", "timeline").pipe(Effect.andThen(Effect.tryPromise({
       try: () =>
         runTimelineCommand({
           repoDir: cfg.repoDir,
@@ -187,22 +222,34 @@ const timelineCmd = Command.make(
           generateFn: (dir, dbPath) => runGenerateRepoSpec(dir, "artifact", dbPath),
           renderHtmlFn: renderVisualHtml,
         }),
-      catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
-    }).pipe(Effect.asVoid),
-).pipe(Command.withDescription("Build an architectural timeline across recent git commits."));
+      catch: runtimeFailure,
+    }).pipe(Effect.asVoid))),
+).pipe(
+  Command.withDescription("Build an architectural timeline across recent git commits."),
+  Command.withExamples(examplesFor("timeline")),
+);
 
 const aggregateCmd = Command.make(
   "aggregate",
   {
-    inputs: Argument.variadic(Argument.String("specOrDir")),
-    out: Flag.optional(Flag.String("out")),
-    name: Flag.optional(Flag.String("name")),
-    links: Flag.optional(Flag.String("links")),
+    inputs: Argument.variadic(
+      Argument.String("specOrDir").pipe(
+        Argument.filter((p) => fs.existsSync(p), (p) => `an existing repospec.json or generate --out folder (got ${path.resolve(p)})`),
+      ),
+    ).pipe(Argument.withDescription("Two or more repospec.json files or generate --out folders")),
+    out: CliParams.outFlag("./out/distributed-system"),
+    name: Flag.optional(Flag.String("name")).pipe(Flag.withDescription("Display name for the federated mesh")),
+    links: CliParams.existingFileFlag("links", "JSON file of explicit cross-repo links ({ links: [...] })"),
   },
   (cfg) =>
     Effect.gen(function* () {
       if (cfg.inputs.length === 0) {
-        return yield* Effect.fail(new CliUsageError({ message: "Provide at least one <specOrDir> input." }));
+        return yield* Effect.fail(
+          new CliUsageError({
+            message: "Provide at least one <specOrDir> input.",
+            hint: "Generate each repo first, then: repospec aggregate ./out/web-app ./out/orders-svc --out ./out/platform",
+          }),
+        );
       }
       yield* Effect.try({
         try: () =>
@@ -213,193 +260,32 @@ const aggregateCmd = Command.make(
             linksPath: Option.getOrUndefined(cfg.links),
             renderHtmlFn: renderVisualHtml,
           }),
-        catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
+        catch: runtimeFailure,
       });
     }),
-).pipe(Command.withDescription("Aggregate multiple repository specs into one federated mesh."));
-
-export function resolveGenerateOutDir(params: {
-  readonly repoDir: string;
-  readonly explicitOut?: string;
-  readonly inPlace: boolean;
-  readonly storageMode: StorageMode;
-  readonly hasExistingDotRepospec: boolean;
-  readonly cwd?: string;
-}): { readonly outDir: string; readonly outputHint?: string } {
-  const absRepo = path.resolve(params.repoDir);
-  if (params.explicitOut) return { outDir: params.explicitOut };
-  if (params.inPlace || params.storageMode === "commit" || params.hasExistingDotRepospec) {
-    return { outDir: path.join(absRepo, ".repospec") };
-  }
-  const baseCwd = params.cwd ?? process.cwd();
-  return {
-    outDir: path.join(baseCwd, "out", path.basename(absRepo)),
-    outputHint: "Written outside the repo. Pass --in-place or --out .repospec (or create .repospec/) to refresh .repospec/ artifacts in place.",
-  };
-}
-
-const generateCmd = Command.make(
-  "generate",
-  {
-    repoDir: Argument.String("repoDir"),
-    out: Flag.optional(Flag.String("out")),
-    mode: Flag.withDefault(Flag.String("mode"), "artifact"),
-    inPlace: Flag.withDefault(Flag.Boolean("in-place"), false),
-    diff: Flag.optional(Flag.String("diff")),
-    timeline: Flag.optional(Flag.Int("timeline")),
-    plugin: Flag.optional(Flag.String("plugin")),
-    disablePlugin: Flag.optional(Flag.String("disable-plugin")),
-  },
-  (cfg) =>
-    Effect.gen(function* () {
-      const repoFs = yield* RepoFs;
-      const storageMode: StorageMode = cfg.mode === "commit" ? "commit" : "artifact";
-      const dotRepospecPath = path.join(path.resolve(cfg.repoDir), ".repospec");
-      const hasExistingDotRepospec = yield* repoFs.exists(dotRepospecPath);
-      const { outDir, outputHint } = resolveGenerateOutDir({
-        repoDir: cfg.repoDir,
-        explicitOut: Option.getOrUndefined(cfg.out),
-        inPlace: cfg.inPlace,
-        storageMode,
-        hasExistingDotRepospec,
-      });
-      yield* repoFs.mkdir(outDir);
-      const sqliteOut = path.join(outDir, "repospec.sqlite");
-
-      const ops = buildPluginOperations(Option.getOrUndefined(cfg.plugin), Option.getOrUndefined(cfg.disablePlugin));
-      const diffRange = Option.getOrUndefined(cfg.diff);
-      const timelineCount = Option.getOrElse(cfg.timeline, () => 0);
-
-      let commitDiff: CommitArchDiff | undefined;
-      let timeline: ArchTimelineData | undefined;
-      let htmlOutput = "";
-      let genSpec;
-      let genDigest = "";
-      let genIds = "";
-      let genSdk = "";
-
-      if (ops.length > 0) {
-        const res = yield* Effect.tryPromise({
-          try: async () => {
-            const host = await createPluginHost({ repoDir: cfg.repoDir, includeBuiltins: true, operations: ops });
-            try {
-              const scanRes = await host.scan(cfg.repoDir, { dbPath: sqliteOut, storageMode });
-              const rendered = host.renderStudio({ ...scanRes, inline: false });
-              return { scanRes, rendered };
-            } finally {
-              await host.dispose();
-            }
-          },
-          catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
-        });
-        genSpec = res.scanRes.spec;
-        genDigest = res.scanRes.digest;
-        genIds = res.scanRes.idsModule;
-        genSdk = res.scanRes.sdkModule;
-        htmlOutput = res.rendered;
-      } else {
-        let genRes;
-        if (diffRange) {
-          const diffOut = yield* Effect.tryPromise({
-            try: () =>
-              runCommitDiffWorktrees({
-                repoDir: cfg.repoDir,
-                rangeArg: diffRange,
-                headSqliteOut: sqliteOut,
-                generateFn: (dir, dbPath) => runGenerateRepoSpec(dir, storageMode, dbPath),
-              }),
-            catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
-          });
-          genRes = { ...diffOut.head, repoExtensions: { studioCustomizations: [] as unknown[] } };
-          commitDiff = diffOut.commitDiff;
-        } else {
-          genRes = yield* generateRepoSpecEffect(cfg.repoDir, storageMode, sqliteOut);
-        }
-
-        if (timelineCount > 0) {
-          timeline = yield* Effect.tryPromise({
-            try: () =>
-              buildArchTimeline({
-                repoDir: cfg.repoDir,
-                count: timelineCount,
-                generateFn: (dir, dbPath) => runGenerateRepoSpec(dir, storageMode, dbPath),
-              }),
-            catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
-          });
-        }
-
-        genSpec = genRes.spec;
-        genDigest = genRes.digest;
-        genIds = "idsModule" in genRes ? genRes.idsModule : "";
-        genSdk = "sdkModule" in genRes ? genRes.sdkModule : "";
-        const lastUi = genRes.repoExtensions.studioCustomizations.at(-1);
-        const reportUi = lastUi && typeof lastUi === "object" ? (lastUi as ReportCustomization) : undefined;
-        htmlOutput = renderVisualHtml(genSpec, genDigest, {
-          inline: false,
-          drilldown: genRes.drilldown,
-          commitDiff,
-          timeline,
-          ui: reportUi,
-        });
-      }
-
-      const specOut = path.join(outDir, "repospec.json");
-      const schemaOut = path.join(outDir, "repospec.schema.json");
-      const idsOut = path.join(outDir, "repospec.ids.ts");
-      const sdkOut = path.join(outDir, "repospec.sdk.ts");
-      const htmlOut = path.join(outDir, "repospec.html");
-
-      yield* Effect.all(
-        [
-          repoFs.writeText(specOut, serializeSpec(genSpec)),
-          repoFs.writeText(schemaOut, `${JSON.stringify(buildRepoSpecJsonSchema(), null, 2)}\n`),
-          repoFs.writeText(idsOut, genIds),
-          repoFs.writeText(sdkOut, genSdk),
-          repoFs.writeText(htmlOut, htmlOutput),
-        ],
-        { concurrency: 4 },
-      );
-
-      yield* printJson({
-        repo: genSpec.repo.name,
-        ecosystem: genSpec.repo.ecosystem,
-        languages: genSpec.repo.languages,
-        commitSha: genSpec.repo.commitSha,
-        remote: genSpec.repo.remote,
-        storageMode,
-        digest: genDigest,
-        verification: genSpec.verification,
-        diagnostics: genSpec.diagnostics,
-        summary: genSpec.summary,
-        outputHint,
-        artifacts: {
-          spec: path.resolve(specOut),
-          schema: path.resolve(schemaOut),
-          sqlite: path.resolve(sqliteOut),
-          ids: path.resolve(idsOut),
-          sdk: path.resolve(sdkOut),
-          html: path.resolve(htmlOut),
-        },
-      });
-    }),
-).pipe(Command.withDescription("Generate canonical RepoSpec IR, SQLite graph index, SDK, and visual Studio HTML."));
+).pipe(
+  Command.withDescription("Aggregate multiple repository specs into one federated mesh."),
+  Command.withExamples(examplesFor("aggregate")),
+);
 
 const showMeCmd = Command.make(
   "show-me",
   {
-    repoDir: Argument.withDefault(Argument.String("repoDir"), "."),
-    range: Argument.optional(Argument.String("range")),
-    out: Flag.optional(Flag.String("out")),
-    top: Flag.withDefault(Flag.Int("top"), 3),
-    rank: Flag.withDefault(Flag.String("rank"), "risk"),
-    format: Flag.withDefault(Flag.String("format"), "both"),
-    focus: Flag.withDefault(Flag.String("focus"), "auto"),
-    theme: Flag.withDefault(Flag.String("theme"), "auto"),
-    imageBaseUrl: Flag.optional(Flag.String("image-base-url")),
-    noTopFile: Flag.withDefault(Flag.Boolean("no-top-file"), false),
+    repoDir: CliParams.repoDirOrCwd("repoDir", "Git repository to compare"),
+    range: Argument.optional(Argument.String("range")).pipe(Argument.withDescription("Git range, e.g. HEAD~1..HEAD (default: HEAD~1..HEAD)")),
+    out: CliParams.outFlag("./out/<repo-name>-show-me"),
+    top: Flag.withDefault(Flag.Int("top").pipe(Flag.filter((n) => n >= 1, () => "a positive number")), 3).pipe(
+      Flag.withDescription("How many diagrams to render (default: 3)"),
+    ),
+    rank: CliParams.choiceFlag("rank", ["risk", "hotspot", "contract", "blast"], "risk", "Ranking preset"),
+    format: CliParams.choiceFlag("format", ["both", "svg", "png"], "both", "Image format"),
+    focus: CliParams.choiceFlag("focus", ["auto", "always", "off"], "auto", "Zoom diagrams onto changed nodes"),
+    theme: CliParams.choiceFlag("theme", ["auto", "light", "dark"], "auto", "Diagram colour theme"),
+    imageBaseUrl: Flag.optional(Flag.String("image-base-url")).pipe(Flag.withDescription("Public URL prefix for images in the PR comment")),
+    noTopFile: Flag.withDefault(Flag.Boolean("no-top-file"), false).pipe(Flag.withDescription("Skip the top changed-file card")),
   },
   (cfg) =>
-    Effect.tryPromise({
+    requireGitRange(cfg.repoDir, Option.getOrUndefined(cfg.range), "show-me").pipe(Effect.andThen(Effect.tryPromise({
       try: () =>
         runShowMeBundle({
           repoDir: cfg.repoDir,
@@ -416,9 +302,12 @@ const showMeCmd = Command.make(
           imageBaseUrl: Option.getOrUndefined(cfg.imageBaseUrl),
           generateFn: (dir, dbPath) => runGenerateRepoSpec(dir, "artifact", dbPath),
         }),
-      catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
-    }).pipe(Effect.flatMap(printJson)),
-).pipe(Command.withDescription("Generate priority-ranked architectural diff screenshots (SVG/PNG) and a /show-me PR comment."));
+      catch: runtimeFailure,
+    }).pipe(Effect.flatMap(printJson)))),
+).pipe(
+  Command.withDescription("Generate priority-ranked architectural diff screenshots (SVG/PNG) and a /show-me PR comment."),
+  Command.withExamples(examplesFor("show-me")),
+);
 
 export const repospecCommand = Command.make("repospec").pipe(
   Command.withDescription("Deterministic canonical RepoSpec IR, SQLite graph index, and interactive visual Studio."),

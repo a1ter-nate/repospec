@@ -10,7 +10,7 @@
       "required": true
     },
     "R1": {
-      "command": "bun run typecheck && bun src/cli.ts check .",
+      "command": "bun tools/verify-architecture.ts",
       "required": true
     },
     "R2": {
@@ -30,7 +30,7 @@
       }
     },
     "R3": {
-      "command": "bun test --timeout 30000 ./tests/pipeline.mbt.test.ts ./tests/federate-and-studio.mbt.test.ts ./tests/plugin-architecture/ ./tests/plugins/ ./tests/effect-runtime.test.ts ./packages/",
+      "command": "bun test --timeout 30000 ./tests/pipeline.mbt.test.ts ./tests/federate-and-studio.mbt.test.ts ./tests/plugin-architecture/ ./tests/plugins/ ./tests/effect-runtime.test.ts ./tests/cli/ ./packages/",
       "required": true
     },
     "R4": {
@@ -50,7 +50,7 @@
       "required": true
     },
     "R8": {
-      "command": "bun tools/synthetic-check.ts",
+      "command": "bun tools/verify-synthetic.ts",
       "required": true
     }
   }

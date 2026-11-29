@@ -28,4 +28,7 @@ export class StudioServerError extends Data.TaggedError("StudioServerError")<{
 
 export class CliUsageError extends Data.TaggedError("CliUsageError")<{
   readonly message: string;
+  readonly hint?: string;
+  readonly exitCode?: number;
+  readonly cause?: unknown;
 }> {}

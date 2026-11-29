@@ -272,6 +272,6 @@ export function storeDigestInDb(dbPath: string, digest: string): void {
   try {
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('specDigest', ?)").run(digest);
   } finally {
-    db.close();
+    db.close(true);
   }
 }
