@@ -2,9 +2,10 @@ import { Database } from "bun:sqlite";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { CliUsageError } from "@repospec/plugin";
 import { Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
+import { examplesFor } from "./cliExamples.ts";
+import { CliParams, runtimeFailure } from "./cliParams.ts";
 import {
   anonymizeSnippet,
   buildGithubIssueUrl,
@@ -406,10 +407,14 @@ export const reportCmd = Command.make(
   {
     rule: Flag.optional(Flag.String("rule")).pipe(Flag.withDescription("Rule ID being reported")),
     file: Flag.optional(Flag.String("file")).pipe(Flag.withDescription("Target path[:line] for tight redacted snippet")),
-    kind: Flag.withDefault(Flag.String("kind"), "fp").pipe(Flag.withDescription("Report kind: fp|fn|crash|bug")),
+    kind: Flag.withDefault(Flag.Literals("kind", ["fp", "fn", "crash", "bug"]), "fp").pipe(
+      Flag.withDescription("Report kind: fp (false positive), fn (missed finding), crash, or bug (default: fp)"),
+    ),
     reason: Flag.optional(Flag.String("reason")).pipe(Flag.withDescription("Why the finding is wrong or expected behavior")),
     command: Flag.optional(Flag.String("command")).pipe(Flag.withDescription("Optional failing command string")),
-    repo: Flag.withDefault(Flag.String("repo"), ".").pipe(Flag.withDescription("Repository root directory")),
+    repo: Flag.withDefault(Flag.String("repo").pipe(Flag.filter(CliParams.isDir, () => "an existing repository folder")), ".").pipe(
+      Flag.withDescription("Repository root directory (default: current directory)"),
+    ),
     anonymize: Flag.withDefault(Flag.Boolean("anonymize"), false).pipe(Flag.withDescription("Anonymize identifiers and string literals in snippet")),
     local: Flag.withDefault(Flag.Boolean("local"), false).pipe(Flag.withDescription("Append scrubbed entry to .verification/tool-feedback.jsonl")),
     flush: Flag.withDefault(Flag.Boolean("flush"), false).pipe(Flag.withDescription("Roll up queued .verification/tool-feedback.jsonl entries")),
@@ -438,7 +443,7 @@ export const reportCmd = Command.make(
           out: Option.getOrUndefined(cfg.out),
           json: cfg.json,
         }),
-      catch: (err) => new CliUsageError({ message: err instanceof Error ? err.message : String(err) }),
+      catch: runtimeFailure,
     }).pipe(
       Effect.tap((res) =>
         Effect.sync(() => {
@@ -475,4 +480,7 @@ export const reportCmd = Command.make(
       ),
       Effect.asVoid,
     ),
-).pipe(Command.withDescription("Generate, queue, or submit a privacy-scrubbed false-positive or bug report."));
+).pipe(
+  Command.withDescription("Generate, queue, or submit a privacy-scrubbed false-positive or bug report."),
+  Command.withExamples(examplesFor("report")),
+);

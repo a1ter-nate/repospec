@@ -2,9 +2,9 @@ import path from "node:path";
 import {
   decodeRepoSpecEffect,
   RepoDiscoveryError,
+  SchemaValidationError,
   type DrilldownIndex,
   type RepoSpecV4,
-  type SchemaValidationError,
   type SqliteIndexError,
   type StorageMode,
 } from "@repospec/plugin";
@@ -13,6 +13,16 @@ import { diffSpecs, hashSpec } from "../canonicalize.ts";
 import type { LoadedRepoExtensions } from "../internal/loader.ts";
 import { checkWithDomains, getDefaultDomains, scanWithDomains } from "../plugin/host.ts";
 import { CoverageService, ExtractorRegistry, RepoFs, RepospecLive } from "./services.ts";
+
+const parseSpecJson = (text: string, subject: string): Effect.Effect<unknown, SchemaValidationError> =>
+  Effect.try({
+    try: () => JSON.parse(text) as unknown,
+    catch: (err) =>
+      new SchemaValidationError({
+        subject,
+        message: `${subject} is not valid JSON (${err instanceof Error ? err.message : String(err)}). Regenerate it with: repospec generate <repoDir> --out <outDir>`,
+      }),
+  });
 
 export interface GenerateResult {
   readonly spec: RepoSpecV4;
@@ -92,7 +102,7 @@ export const validateSpecFileEffect = Effect.fn("repospec.validate")(function* (
 > {
   const repoFs = yield* RepoFs;
   const text = yield* repoFs.readText(path.resolve(specPath));
-  const parsed = yield* decodeRepoSpecEffect(JSON.parse(text));
+  const parsed = yield* decodeRepoSpecEffect(yield* parseSpecJson(text, path.resolve(specPath)));
   return {
     valid: true,
     repo: parsed.repo.name,
@@ -113,10 +123,11 @@ export const diffSpecFilesEffect = Effect.fn("repospec.diff")(function* (
     [repoFs.readText(path.resolve(basePath)), repoFs.readText(path.resolve(headPath))],
     { concurrency: 2 },
   );
-  const [base, head] = yield* Effect.all(
-    [decodeRepoSpecEffect(JSON.parse(baseText)), decodeRepoSpecEffect(JSON.parse(headText))],
+  const [baseJson, headJson] = yield* Effect.all(
+    [parseSpecJson(baseText, path.resolve(basePath)), parseSpecJson(headText, path.resolve(headPath))],
     { concurrency: 2 },
   );
+  const [base, head] = yield* Effect.all([decodeRepoSpecEffect(baseJson), decodeRepoSpecEffect(headJson)], { concurrency: 2 });
   return diffSpecs(base, head);
 });
 
