@@ -15,6 +15,23 @@ describe("@repospec/core unit invariants (R2)", () => {
     reg.dispose();
     expect(st.get()).toEqual([]);
 
+    const seen: string[][] = [];
+    const watched = createState<string[], { push: (v: string) => void }>({
+      name: "core.unit.watched",
+      initial: () => [],
+      editor: (draft) => ({ push: (v) => { draft.push(v); } }),
+      notify: (state) => { seen.push([...state]); },
+    });
+    const watchedReg = watched.transform((e) => e.push("x"));
+    expect(seen).toEqual([["x"]]);
+    const before = watched.revision();
+    watchedReg.dispose();
+    expect(seen).toEqual([["x"], []]);
+    expect(watched.revision()).toBe(before + 2);
+    watchedReg.dispose();
+    expect(seen).toEqual([["x"], []]);
+    expect(watched.revision()).toBe(before + 2);
+
     const merged = mergeFragments([{ nodes: [], edges: [], rules: [] }]);
     expect(merged.nodes).toEqual([]);
     expect(typeof diffSpecs).toBe("function");
