@@ -38,3 +38,19 @@ jobs:
         run: |
           git fetch --no-tags --depth=50 origin "$BASE_REF"
           bunx vstack diff-cheats . --base "origin/$BASE_REF" --fail
+
+  windows-naive-user:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun test --timeout 120000 ./packages/cli/tests/ ./tests/cli/ ./tests/e2e/
+      - run: bun bin/repospec.mjs help generate
+      - run: bun bin/repospec.mjs generate tests/fixtures/sample-app --out out/sample-app
