@@ -266,7 +266,7 @@ const SqliteIndexServiceLive = Layer.succeed(SqliteIndexService, {
           }),
           (handle) =>
             Effect.sync(() => {
-              handle.close();
+              handle.close(true);
             }),
         );
         return yield* Effect.try({
@@ -308,7 +308,7 @@ const SqliteIndexServiceLive = Layer.succeed(SqliteIndexService, {
           }),
           (handle) =>
             Effect.sync(() => {
-              handle.close();
+              handle.close(true);
             }),
         );
         return yield* use(db);

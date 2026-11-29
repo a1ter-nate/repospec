@@ -128,7 +128,7 @@ export function openRepoSpec(dbPath: string) {
 
   return {
     close(): void {
-      db.close();
+      db.close(true);
     },
 
     digest(): string {

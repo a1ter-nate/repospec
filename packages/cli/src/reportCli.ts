@@ -163,7 +163,7 @@ function findMatchingSqliteEvidence(
   } catch {
     return null;
   } finally {
-    if (db) db.close();
+    if (db) db.close(true);
   }
 }
 
