@@ -343,10 +343,10 @@ export function renderDiffClientScript(): string {
       : "";
     const hudLeg = state.diffMode !== "files"
       ? '<div class="hud-pill hud-bottom-center">' +
-        '<span class="leg-item"><span class="leg-swatch" style="background:#10b981"></span>Added</span>' +
-        '<span class="leg-item"><span class="leg-swatch" style="background:#f59e0b"></span>Modified</span>' +
-        '<span class="leg-item"><span class="leg-swatch" style="border-top:2px dashed #ef4444;height:0"></span>Removed</span>' +
-        '<span class="leg-item"><span class="leg-swatch" style="background:#64748b"></span>Unchanged context</span>' +
+        '<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#10b981"></span>Added</span>' +
+        '<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#f59e0b"></span>Modified</span>' +
+        '<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="border-top:2px dashed #ef4444;height:0"></span>Removed</span>' +
+        '<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#64748b"></span>Unchanged context</span>' +
         "</div>"
       : "";
 

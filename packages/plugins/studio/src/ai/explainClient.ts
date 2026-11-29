@@ -391,7 +391,7 @@ export function renderExplainClientScript(): string {
       : "";
 
     const cfgPanel = aiConfigOpen
-      ? '<div class="explain-cfg">' +
+      ? '<div class="explain-cfg" data-overlay="ai-config">' +
         '<div class="explain-cfg-row">' +
         '<label class="explain-lbl">Provider</label>' +
         '<span class="seg-group">' +
@@ -418,7 +418,7 @@ export function renderExplainClientScript(): string {
       '<button class="tbtn explain-ai-btn" data-ai-ask="' + esc(cacheKey) + '"' + (loading ? " disabled" : "") + ">" +
       (loading ? "Thinking…" : cached ? "↻ Refresh AI" : "✦ Ask Local AI") +
       "</button>" +
-      '<button class="tbtn" data-ai-cfg-toggle="1" title="Configure local or cheap AI model">⚙</button>' +
+      '<button class="tbtn" data-ai-cfg-toggle="1" data-overlay-trigger="ai-config" title="Configure local or cheap AI model" aria-label="Configure local or cheap AI model">⚙</button>' +
       "</div></div>" +
       '<div class="explain-body">' + esc(activeDoes) + "</div>" +
       (activeWatch ? '<div class="explain-watch"><strong>Watch out:</strong> ' + esc(activeWatch) + "</div>" : "") +

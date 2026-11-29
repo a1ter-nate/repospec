@@ -185,8 +185,8 @@ export function renderGuidesClientScript(): string {
     if (!state.showGuide) return "";
     const g = currentGuideContent();
     return (
-      '<div class="info-popover" id="info-popover">' +
-      '<div class="info-pop-head"><div><div class="info-pop-kicker">How to read this screen</div><div>' + esc(g.title) + '</div></div><button class="tbtn" data-toggle-guide="1" title="Close guide">✕</button></div>' +
+      '<div class="info-popover" id="info-popover" data-overlay="guide" role="dialog" aria-label="How to read this screen">' +
+      '<div class="info-pop-head"><div><div class="info-pop-kicker">How to read this screen</div><div>' + esc(g.title) + '</div></div><button class="tbtn" data-toggle-guide="1" title="Close guide" aria-label="Close guide">✕</button></div>' +
       "<div><strong>What it shows:</strong> " + esc(g.what) + "</div>" +
       (g.principles ? '<div class="why-note"><strong>Principle &amp; what can go wrong:</strong> ' + esc(g.principles) + "</div>" : "") +
       '<ul class="info-pop-list">' + g.how.map((h) => "<li>" + esc(h) + "</li>").join("") + "</ul>" +
@@ -199,27 +199,27 @@ export function renderGuidesClientScript(): string {
     const items = [];
     const detailCount = diag.edges.filter((e) => e.tier === "detail" && !e.violation).length;
     if (state.viewMode === "matrix" && supportsMatrix(diag)) {
-      items.push('<span class="leg-item"><span class="leg-swatch" style="background:#38bdf8"></span>Row imports Column (intensity = weight)</span>');
-      items.push('<span class="leg-item"><span class="leg-swatch" style="background:#ef4444"></span>Rule violation / cycle</span>');
+      items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#38bdf8"></span>Row imports Column (intensity = weight)</span>');
+      items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#ef4444"></span>Rule violation / cycle</span>');
       return '<div class="legend">' + items.join("") + "</div>";
     }
     if (diag.category === "filegraph") {
-      items.push('<span class="leg-item"><span class="leg-swatch" style="background:#34d399"></span>Public surface</span>');
-      items.push('<span class="leg-item"><span class="leg-swatch" style="background:#fbbf24"></span>Private helper</span>');
-      items.push('<span class="leg-item"><span class="leg-swatch" style="background:#38bdf8"></span>Calls down</span>');
+      items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#34d399"></span>Public surface</span>');
+      items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#fbbf24"></span>Private helper</span>');
+      items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#38bdf8"></span>Calls down</span>');
       return '<div class="legend">' + items.join("") + "</div>";
     }
     if (diag.edges.some((e) => e.confidence === "observed")) {
-      items.push('<span class="leg-item"><span class="leg-swatch" style="background:#64748b"></span>Spine</span>');
+      items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#64748b"></span>Spine</span>');
     }
     if (diag.edges.some((e) => e.confidence === "inferred")) {
-      items.push('<span class="leg-item"><span class="leg-swatch" style="border-top:2px dashed #64748b;height:0"></span>Inferred</span>');
+      items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="border-top:2px dashed #64748b;height:0"></span>Inferred</span>');
     }
     if (diag.edges.some((e) => e.violation)) {
-      items.push('<span class="leg-item"><span class="leg-swatch" style="background:#ef4444"></span>Violation</span>');
+      items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#ef4444"></span>Violation</span>');
     }
-    items.push('<span class="leg-item"><span class="leg-swatch" style="background:#38bdf8"></span>Out</span>');
-    items.push('<span class="leg-item"><span class="leg-swatch" style="background:#34d399"></span>In</span>');
+    items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#38bdf8"></span>Out</span>');
+    items.push('<span class="leg-item"><span class="leg-swatch" aria-hidden="true" style="background:#34d399"></span>In</span>');
     if (detailCount > 0 && !state.showAllEdges) {
       items.push('<span class="leg-item">+' + detailCount + " on hover</span>");
     }
@@ -362,14 +362,16 @@ export function renderGuidesClientScript(): string {
   function renderDisclosure(opts) {
     const toneCls = opts.tone ? " tone-" + opts.tone : "";
     const openAttr = opts.open ? " open" : "";
-    const badgeHtml = opts.badge !== undefined && opts.badge !== ""
-      ? '<span class="badge ' + (opts.badgeClass || "b-info") + '">' + esc(opts.badge) + "</span>"
+    const badgeText = opts.badge !== undefined && opts.badge !== null ? String(opts.badge) : "";
+    const badgeName = opts.badgeLabel || (/^\\d+$/.test(badgeText) ? badgeText + " in " + opts.title : /^\\d+L$/.test(badgeText) ? plural(parseInt(badgeText, 10), "line") : badgeText);
+    const badgeHtml = badgeText
+      ? '<span class="badge ' + (opts.badgeClass || "b-info") + '" title="' + esc(badgeName) + '" aria-label="' + esc(badgeName) + '">' + esc(badgeText) + "</span>"
       : "";
     const metaHtml = opts.meta ? '<div class="disc-meta">' + esc(opts.meta) + "</div>" : "";
     return (
       '<details class="disc' + toneCls + '"' + openAttr + ">" +
       '<summary class="disc-sum">' +
-      '<span class="disc-left"><span class="disc-chev">▸</span><span style="min-width:0;display:flex;flex-direction:column;gap:1px"><span class="disc-title">' + esc(opts.title) + "</span>" + metaHtml + "</span></span>" +
+      '<span class="disc-left">' + decorMark("disc-chev", "▸") + '<span style="min-width:0;display:flex;flex-direction:column;gap:1px"><span class="disc-title">' + esc(opts.title) + "</span>" + metaHtml + "</span></span>" +
       badgeHtml +
       "</summary>" +
       '<div class="disc-body">' + opts.bodyHtml + "</div>" +

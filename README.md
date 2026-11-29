@@ -210,6 +210,10 @@ RepoSpec is self-verified on every commit via [Veristack](https://github.com/a1t
 - **R2:** Declarative Tests-as-Data tables ([taxonomy.table.test.ts](tests/taxonomy.table.test.ts)), `fast-check` Property-Based Tests ([layout.pbt.test.ts](tests/layout.pbt.test.ts)), and deterministic skill packaging validation ([skill-packaging.test.ts](tests/skill-packaging.test.ts))
 - **R3:** Stateful Model-Based Tests (`fc.commands` + `fc.modelRun`) over the SQLite index, SQL invariants, and surface reconciliation pipeline ([pipeline.mbt.test.ts](tests/pipeline.mbt.test.ts))
 
+### Studio UI fuzzing
+
+`bun run fuzz:ui` generates Studio for a synthetic repo and for RepoSpec itself, serves each one, and lets [Bombadil](https://github.com/antithesishq/bombadil) click, type, press Escape, and go Back/Forward headlessly (default `--time-limit 90s` per target). The properties live in [studio.bombadil.ts](tests/studio/ui-fuzz/studio.bombadil.ts): no console, page, or HTTP errors; Escape and click-outside close every overlay; Back/Forward and bfcache restores never leave a blank workspace; no duplicate chrome; and every status dot or badge has a plain-English name. [studio-shell.test.ts](tests/studio/studio-shell.test.ts) checks the same predicates deterministically in `bun test`. Requires a local Chrome or Chromium.
+
 ---
 
 ## License

@@ -47,8 +47,8 @@ export function renderSvgClientScript(): string {
         ? '<line x1="' + (x + 10) + '" y1="' + (y + 1) + '" x2="' + (x + n.w - 10) + '" y2="' + (y + 1) + '" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" />'
         : '<line x1="' + (x + 10) + '" y1="' + (y + 1) + '" x2="' + (x + n.w - 10) + '" y2="' + (y + 1) + '" stroke="rgba(255,255,255,0.11)" stroke-width="1" />';
     const ports =
-      '<circle class="port-dot" cx="' + x + '" cy="' + n.y + '" r="3.4" fill="#080b12" stroke="#818cf8" stroke-width="1.5" />' +
-      '<circle class="port-dot" cx="' + (x + n.w) + '" cy="' + n.y + '" r="3.4" fill="#080b12" stroke="#818cf8" stroke-width="1.5" />';
+      '<circle class="port-dot" aria-hidden="true" cx="' + x + '" cy="' + n.y + '" r="3.4" fill="#080b12" stroke="#818cf8" stroke-width="1.5" />' +
+      '<circle class="port-dot" aria-hidden="true" cx="' + (x + n.w) + '" cy="' + n.y + '" r="3.4" fill="#080b12" stroke="#818cf8" stroke-width="1.5" />';
     return (
       shadow +
       ghost +

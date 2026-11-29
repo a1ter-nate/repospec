@@ -87,8 +87,8 @@ export function renderFlowsClientScript(): string {
         stageHead =
           '<div class="fx-stage-head">' +
           '<div class="fx-head-l">' + backMapBtn + subNav +
-          '<span class="hud-sep"></span>' +
-          '<span class="muted" style="font-size:12px">' + esc(flowGroupName(wf)) + '</span><span class="crumb-sep">/</span>' +
+          '<span class="hud-sep" aria-hidden="true"></span>' +
+          '<span class="muted" style="font-size:12px">' + esc(flowGroupName(wf)) + '</span><span class="crumb-sep" aria-hidden="true">/</span>' +
           '<span class="crumb-cur">' + esc(wf.name) + "</span>" +
           routeBadge + flowPipsHtml(wf.serialAwaitCount) +
           (wf.hazardCount > 0 ? '<span class="fr-hz' + (wf.hasError ? " is-err" : "") + '">' + wf.hazardCount + "</span>" : "") +
@@ -142,7 +142,7 @@ export function renderFlowsClientScript(): string {
       stageHead =
         '<div class="fx-stage-head">' +
         '<div class="fx-head-l">' + backMapBtn + subNav +
-        '<span class="hud-sep"></span><span class="crumb-cur">' + esc(hub ? hub.entity : "None") + "</span>" +
+        '<span class="hud-sep" aria-hidden="true"></span><span class="crumb-cur">' + esc(hub ? hub.entity : "None") + "</span>" +
         (hub ? '<span class="mono muted" style="font-size:12px">' + hub.fieldCount + " fields" + (hub.writerCount ? " · " + hub.writerCount + " writers" : "") + "</span>" : "") +
         "</div>" +
         '<div class="fx-head-r">' + zoomBtns + dockToggleBtn + navStepBtns + guideBtn + "</div>" +
@@ -150,7 +150,7 @@ export function renderFlowsClientScript(): string {
       legendStrip =
         '<div class="fx-legend-strip">' +
         '<span class="fx-legend-chip">Who changes it → Field on model → Who reads it</span>' +
-        '<span class="fx-legend-chip"><span class="fr-dot is-warn"></span>Amber = 3+ separate backend files edit this field</span>' +
+        '<span class="fx-legend-chip">' + decorMark("fr-dot is-warn") + 'Amber = 3+ separate backend files edit this field</span>' +
         '<span class="fx-legend-chip">┄ Dashed = computed on read (not stored)</span>' +
         "</div>";
       stageBody = hub ? hub.svg : '<div class="fx-empty">No multi-site entity field lifecycles extracted.</div>';
@@ -184,7 +184,7 @@ export function renderFlowsClientScript(): string {
       stageHead =
         '<div class="fx-stage-head">' +
         '<div class="fx-head-l">' + backMapBtn + subNav +
-        '<span class="hud-sep"></span><span class="crumb-cur">' + esc(sm ? sm.name : "None") + "</span>" +
+        '<span class="hud-sep" aria-hidden="true"></span><span class="crumb-cur">' + esc(sm ? sm.name : "None") + "</span>" +
         (sm ? '<span class="mono muted" style="font-size:12px">' + sm.stateCount + " states · " + sm.transitionCount + " transitions</span>" : "") +
         "</div>" +
         '<div class="fx-head-r">' + zoomBtns + dockToggleBtn + navStepBtns + guideBtn + "</div>" +
@@ -217,7 +217,7 @@ export function renderFlowsClientScript(): string {
       stageHead =
         '<div class="fx-stage-head">' +
         '<div class="fx-head-l">' + backMapBtn + subNav +
-        '<span class="hud-sep"></span><span class="crumb-cur">' + esc(ah ? ah.channel : (fl.asyncCount + " channels")) + "</span>" +
+        '<span class="hud-sep" aria-hidden="true"></span><span class="crumb-cur">' + esc(ah ? ah.channel : (fl.asyncCount + " channels")) + "</span>" +
         (ah ? '<span class="badge b-purple">' + esc(ah.transport) + "</span>" : "") +
         "</div>" +
         '<div class="fx-head-r">' + zoomBtns + dockToggleBtn + navStepBtns + guideBtn + "</div>" +

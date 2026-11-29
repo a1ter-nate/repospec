@@ -91,7 +91,7 @@ export function renderDrilldownInspectorScript(): string {
 
     const ghFile = githubUrl(f.p, 1);
     const fileMore =
-      '<details class="more-wrap"><summary class="action-btn sec-btn" title="More actions">•••</summary><div class="more-menu">' +
+      '<details class="more-wrap" data-overlay="menu"><summary class="action-btn sec-btn" title="More actions">•••</summary><div class="more-menu">' +
       '<button class="tbtn" data-toggle-focus="1">' + (state.focusMode ? "Exit Focus (F)" : "Focus Bow-Tie (F)") + "</button>" +
       '<button class="tbtn" data-toggle-blast="' + esc("file:" + f.p) + '">' + (state.blastSeedId === "file:" + f.p ? "Exit Blast Radius" : "Blast Radius") + "</button>" +
       '<button class="tbtn" data-open-e2e="' + esc(f.p + "::-1") + '">Trace E2E</button>' +

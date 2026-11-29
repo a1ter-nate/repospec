@@ -407,6 +407,9 @@ export function renderStudioCss(inline: boolean): string {
   .more-wrap { position: relative; display: inline-block; }
   .more-wrap > summary { list-style: none; cursor: pointer; }
   .more-wrap > summary::-webkit-details-marker { display: none; }
+  .boot-state, .empty-state { margin: 48px auto; max-width: 520px; padding: 20px 24px; color: var(--text-1, #c9d1d9); font: 14px/1.5 var(--font-sans, system-ui, sans-serif); text-align: center; }
+  .boot-error { border: 1px solid var(--err, #f85149); border-radius: 8px; }
+  .empty-state .pill-btn { margin-top: 12px; }
   .more-menu { position: absolute; right: 0; top: calc(100% + 5px); z-index: 50; min-width: 176px; background: var(--bg-4); border: 1px solid var(--line-2); border-radius: var(--r-3); padding: 4px; box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 2px; }
   .more-menu button, .more-menu a { width: 100%; text-align: left; justify-content: flex-start; padding: 6px 9px; border-radius: var(--r-1); font-size: var(--fs-12); text-decoration: none; color: var(--text-1); background: transparent; border: 0; cursor: pointer; }
   .more-menu button:hover, .more-menu a:hover { background: var(--bg-3); }

@@ -69,7 +69,7 @@ export function renderNodeInspectorClientScript(): string {
     const actions = [
       primaryAction,
       '<button class="action-btn sec-btn" data-toggle-focus="1">' + (state.focusMode ? "Exit Focus" : "Focus (F)") + "</button>",
-      '<details class="more-wrap"><summary class="action-btn sec-btn" title="More actions">•••</summary><div class="more-menu">' + moreItems + "</div></details>",
+      '<details class="more-wrap" data-overlay="menu"><summary class="action-btn sec-btn" title="More actions">•••</summary><div class="more-menu">' + moreItems + "</div></details>",
     ].filter(Boolean).join(" ");
 
     const findingsList = node.findings || [];

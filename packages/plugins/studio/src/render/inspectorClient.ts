@@ -387,7 +387,7 @@ export function renderInspectorClientScript(): string {
           ? '<button class="action-btn" data-open-layers="' + esc(subDiag.id) + '">Drill into ' + esc(mod.name) + "/ (" + subDiag.nodes.length + ") →</button>"
           : "";
     const modMore =
-      '<details class="more-wrap"><summary class="action-btn sec-btn" title="More actions">•••</summary><div class="more-menu">' +
+      '<details class="more-wrap" data-overlay="menu"><summary class="action-btn sec-btn" title="More actions">•••</summary><div class="more-menu">' +
       '<button class="tbtn" data-toggle-blast="' + esc(mod.id) + '">' + (state.blastSeedId === mod.id ? "Exit Blast Radius" : "Blast Radius") + "</button>" +
       '<button class="tbtn" data-copy-ctx="module" data-copy-ctx-id="' + esc(mod.id) + '">Copy Agent Context</button>' +
       '<button class="tbtn" data-clear-sel="1">Back to Overview</button>' +

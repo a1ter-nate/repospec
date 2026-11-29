@@ -35,7 +35,7 @@ export function renderTablesClientScript(): string {
 
   function renderSearchDropdown() {
     const q = state.search.trim().toLowerCase();
-    if (!q) return '<div class="search-dropdown" id="search-dd"></div>';
+    if (!q) return '<div class="search-dropdown" id="search-dd" data-overlay="search"></div>';
     const groups = [
       { title: "Flows", items: [] },
       { title: "Endpoints", items: [] },
@@ -93,7 +93,7 @@ export function renderTablesClientScript(): string {
     }
     const nonEmpty = groups.filter((g) => g.items.length > 0);
     return (
-      '<div class="search-dropdown open" id="search-dd">' +
+      '<div class="search-dropdown open" id="search-dd" data-overlay="search">' +
       (nonEmpty.length === 0
         ? '<div class="search-item"><span class="muted">No matches</span></div>'
         : nonEmpty.map((g) =>
@@ -154,7 +154,7 @@ export function renderTablesClientScript(): string {
       return (
         "<tr>" +
         '<th class="dsm-row-th" data-dsm-row="' + ri + '" data-select-node="' + esc(rowNode.id) + '">' +
-        '<span class="dsm-lane-dot" style="background:' + lColor + '"></span>' + esc(rowNode.label) +
+        '<span class="dsm-lane-dot" aria-hidden="true" style="background:' + lColor + '"></span>' + esc(rowNode.label) +
         "</th>" +
         cells +
         "</tr>"
