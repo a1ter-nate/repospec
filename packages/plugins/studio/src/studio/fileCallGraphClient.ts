@@ -463,11 +463,11 @@ export function renderFileCallGraphClientScript(): string {
       const calleesList = callees.map((c) => ({ name: formatSymDisplayName(syms[c[1]]), line: c[2] }));
       const extsList = exts.map((o) => ({ name: o[1], line: o[2] }));
 
-      const symMore = '<details class="more-wrap"><summary class="tbtn" title="More actions">•••</summary><div class="more-menu">' +
+      const symMore = '<details class="more-wrap" data-overlay="menu"><summary class="tbtn" title="More actions">•••</summary><div class="more-menu">' +
         '<button class="tbtn" data-open-e2e="' + esc(f.p + "::" + selSymIdx) + '">Trace E2E →</button>' +
         '<button class="tbtn" data-copy-ctx="symbol" data-copy-ctx-id="' + selSymIdx + '">Copy Agent Context</button>' +
         '<button class="tbtn" data-copy-share="1">Copy Share Link</button>' +
-        '<button class="tbtn" data-ai-cfg-toggle="1">✦ Local AI Explain…</button></div></details>';
+        '<button class="tbtn" data-ai-cfg-toggle="1" data-overlay-trigger="ai-config">✦ Local AI Explain…</button></div></details>';
       return (
         '<div class="drawer-head"><div><div class="drawer-title">' + esc(name) + '</div><div class="drawer-sub">' + esc((s[1] === "pub" ? "public " : "private ") + s[2] + " · " + f.p) + '</div></div><div style="display:flex;gap:4px;align-items:center"><button class="tbtn" data-clear-sel="1" title="Show whole file">File</button>' + symMore + "</div></div>" +
         (typeof renderFileFlowLaunchPills === "function" ? renderFileFlowLaunchPills(f.p, s[3], s[4]) : "") +

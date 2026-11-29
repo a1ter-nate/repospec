@@ -149,7 +149,7 @@ export function renderMapFlowsBridgeClientScript(): string {
           '<span class="row-link mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" data-jump-flow="' + esc(wf.id) + '" title="Open ' + esc(wf.name) + ' in Flows tab">▶ ' + esc(wf.name) + "</span>" +
           '<span style="display:flex;gap:4px;align-items:center;flex-shrink:0">' +
           '<span class="muted mono" style="font-size:11px">' + wf.serialAwaitCount + "a</span>" +
-          (wf.hazardCount > 0 ? '<span class="badge b-warn">' + wf.hazardCount + "!</span>" : '<span class="badge b-na">' + esc(wf.triggerKind || "http") + "</span>") +
+          (wf.hazardCount > 0 ? '<span class="badge b-warn" title="' + plural(wf.hazardCount, "hazard") + '" aria-label="' + plural(wf.hazardCount, "hazard") + '">' + wf.hazardCount + "!</span>" : '<span class="badge b-na">' + esc(wf.triggerKind || "http") + "</span>") +
           "</span></div>"
         ).join("") + (m.flows.length > 14 ? '<div class="muted" style="font-size:11px">+' + (m.flows.length - 14) + " more in Flows tab</div>" : "") + "</div>"
       );

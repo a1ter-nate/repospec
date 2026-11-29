@@ -195,7 +195,7 @@ export function renderChecksClientScript(): string {
           return (
             '<div class="chk-grp-item">' +
             '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(lbl) + '">' + esc(lbl) + "</span>" +
-            (hasSrc ? '<button class="chk-loc-btn" data-chk-toggle-ev="' + esc(rk) + '">:' + (it.line || 1) + "</button>" : '<span class="mono muted">:' + (it.line || 1) + "</span>") +
+            (hasSrc ? '<button class="chk-loc-btn" data-chk-toggle-ev="' + esc(rk) + '" title="Show code at line ' + (it.line || 1) + '" aria-label="Show code at line ' + (it.line || 1) + '">:' + (it.line || 1) + "</button>" : '<span class="mono muted">:' + (it.line || 1) + "</span>") +
             "</div>" +
             (isExp ? renderCheckExcerpt(fg.file, it.line) : "")
           );
@@ -282,14 +282,14 @@ export function renderChecksClientScript(): string {
         : '<div class="chk-tile-grid">' + cm.places.map((p) => {
             const isSel = selPlace && selPlace.file === p.file;
             const dots = Array.from({ length: Math.min(5, p.checkCount) }).map((_, di) =>
-              '<span class="chk-dot ' + (p.hasBroken && di === 0 ? "d-err" : "d-warn") + '"></span>'
+              decorMark("chk-dot " + (p.hasBroken && di === 0 ? "d-err" : "d-warn"))
             ).join("");
             return (
               '<button class="chk-tile" data-chk-select-place="' + esc(p.file) + '" aria-selected="' + (isSel ? "true" : "false") + '">' +
               '<div class="chk-tile-top"><span class="chk-ico ' + (p.hasBroken ? "t-err" : "t-warn") + '">' + checkIconSvg("doc") + '</span><span class="chk-tile-cnt' + (p.hasBroken ? " is-err" : "") + '">' + p.checkCount + "</span></div>" +
               '<div class="chk-tile-title mono">' + esc(p.baseName) + "</div>" +
               '<div class="chk-tile-sub">' + esc(p.unit) + "</div>" +
-              '<div class="chk-tile-dots">' + dots + '<span class="muted mono" style="font-size:11px;margin-left:4px">' + p.hitCount + " hits</span></div>" +
+              '<div class="chk-tile-dots" title="' + plural(p.checkCount, "check") + (p.hasBroken ? ", at least one broken" : "") + '">' + dots + '<span class="muted mono" style="font-size:11px;margin-left:4px">' + p.hitCount + " hits</span></div>" +
               "</button>"
             );
           }).join("") + "</div>";
@@ -304,7 +304,7 @@ export function renderChecksClientScript(): string {
         const list = activeItems.filter((i) => i.tier === t.key);
         if (list.length === 0) return "";
         return (
-          '<div><div class="chk-tier"><span class="chk-dot ' + t.dot + '"></span>' + esc(t.label) + '</div><div class="chk-tile-grid' + (list.length === 1 ? " is-single" : "") + '">' +
+          '<div><div class="chk-tier">' + decorMark("chk-dot " + t.dot) + esc(t.label) + '</div><div class="chk-tile-grid' + (list.length === 1 ? " is-single" : "") + '">' +
           list.map((it) => {
             const isSel = selItem && selItem.id === it.id;
             const sub = it.wherePreview || it.unitSummary || (it.violationCount + " hits");
@@ -327,7 +327,7 @@ export function renderChecksClientScript(): string {
     const scopeNote = (DATA.verification && DATA.verification.scopeNotes && DATA.verification.scopeNotes[0]) ||
       "Static structural graph & local invariant analysis only. Behavioral semantics, runtime auth enforcement, and cross-repo wire contracts require runtime E2E/contract proofs.";
     const holdingHtml =
-      '<details class="chk-foot-det"><summary><span class="disc-chev">▸</span><span class="chk-dot d-ok"></span>Holding ' + passedItems.length + (naItems.length > 0 ? " · " + naItems.length + " N/A" : "") + '</summary><div class="chk-foot-body">' +
+      '<details class="chk-foot-det"><summary>' + decorMark("disc-chev", "▸") + decorMark("chk-dot d-ok") + 'Holding ' + passedItems.length + (naItems.length > 0 ? " · " + naItems.length + " N/A" : "") + '</summary><div class="chk-foot-body">' +
       passedItems.map((p) => '<div>✓ ' + esc(p.shortTitle || p.name) + "</div>").join("") +
       naItems.map((n) => '<div>— ' + esc(n.shortTitle || n.name) + (n.applicabilityReason ? " (" + esc(n.applicabilityReason) + ")" : "") + "</div>").join("") +
       "</div></details>";

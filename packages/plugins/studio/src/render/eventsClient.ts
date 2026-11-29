@@ -304,11 +304,6 @@ export function renderEventsClientScript(): string {
       state.focusMode = false;
       state.blastSeedId = null;
       state.activeTraceId = null;
-      state.showGuide = false;
-      state.legendOpen = false;
-      state.unconnectedOpen = false;
-      aiConfigOpen = false;
-      state.search = "";
       render();
       return;
     }

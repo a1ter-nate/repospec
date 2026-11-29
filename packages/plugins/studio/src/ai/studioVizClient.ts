@@ -303,7 +303,7 @@ export function renderStudioVizClientScript(): string {
     return (
       '<div class="code-frame">' +
       '<div class="code-chrome">' +
-      '<div class="code-chrome-left"><span class="code-fname">' + esc(fileEntry.path.split("/").pop()) + '</span><span class="badge b-pass">+' + fileEntry.insertions + '</span><span class="badge b-fail">-' + fileEntry.deletions + "</span></div>" +
+      '<div class="code-chrome-left"><span class="code-fname">' + esc(fileEntry.path.split("/").pop()) + '</span>' + statusMark("badge b-pass", plural(fileEntry.insertions, "line") + " added", "+" + fileEntry.insertions) + statusMark("badge b-fail", plural(fileEntry.deletions, "line") + " removed", "-" + fileEntry.deletions) + "</div>" +
       '<div class="code-chrome-right">' +
       (fileEntry.status !== "deleted" && ddIdxByPath.has(fileEntry.path) ? '<button class="tbtn" data-open-file-graph="' + esc(fileEntry.path) + '">Full Code →</button>' : "") +
       '<button class="tbtn" data-toggle-hunk="' + esc(fileEntry.path) + '">Close</button>' +

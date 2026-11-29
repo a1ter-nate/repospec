@@ -3,12 +3,6 @@ export function renderClickClientScript(): string {
   appEl.addEventListener("click", (ev) => {
     const target = ev.target;
     if (!(target instanceof Element)) return;
-    if (state.search && !target.closest(".search-wrap")) {
-      state.search = "";
-      const dd = document.getElementById("search-dd");
-      if (dd) dd.classList.remove("open");
-    }
-
     const tabBtn = target.closest("[data-tab]");
     if (tabBtn) {
       state.tab = tabBtn.getAttribute("data-tab") || "map";
@@ -288,11 +282,6 @@ export function renderClickClientScript(): string {
       state.legendOpen = false;
       render();
       return;
-    }
-
-    if ((state.legendOpen || state.unconnectedOpen) && !target.closest(".hud-pop-wrap")) {
-      state.legendOpen = false;
-      state.unconnectedOpen = false;
     }
 
     if (target.closest("[data-toggle-guide]")) {

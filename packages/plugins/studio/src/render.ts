@@ -26,6 +26,9 @@ import { renderStageClientScript } from "./render/stageClient.ts";
 import { renderSurfacesApiClientScript } from "./render/surfacesApiClient.ts";
 import { renderSurfacesClientScript } from "./render/surfacesClient.ts";
 import { renderSurfacesDataClientScript } from "./render/surfacesDataClient.ts";
+import { renderHistoryClientScript } from "./shell/historyClient.ts";
+import { renderOverlayClientScript } from "./shell/overlayClient.ts";
+import { renderStatusMarkClientScript } from "./shell/statusMarkClient.ts";
 
 export interface ReportThemeTokens {
   readonly bg?: string;
@@ -156,12 +159,15 @@ export function renderVisualHtml(
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(pageTitle)}</title>
+<link rel="icon" href="data:," />
 <style>${renderStudioCss(inline)}${extraCss ? `\n${extraCss}` : ""}</style>${extraHead ? `\n${extraHead}` : ""}
 </head>
 <body>
-<div class="app" id="app"></div>
+<div class="app" id="app"><div class="boot-state" role="status">Loading RepoSpec Studio…</div></div>
+<noscript><div class="boot-state">RepoSpec Studio needs JavaScript to draw the architecture map.</div></noscript>
 <script id="repospec-data" type="application/json">${embeddedJson}</script>${srcScriptTag}
 <script>
+try {
 (() => {
   const DATA = JSON.parse(document.getElementById("repospec-data").textContent);
   const INLINE = ${inline ? "true" : "false"};
@@ -262,6 +268,7 @@ export function renderVisualHtml(
     justNavigated: false,
   };
   ${renderDrilldownClientScript()}
+  ${renderStatusMarkClientScript()}
   ${renderSyntaxClientScript()}
   ${renderExplainClientScript()}
   ${renderFileCallGraphClientScript()}
@@ -284,11 +291,22 @@ export function renderVisualHtml(
   ${renderStageClientScript()}
   ${renderClickClientScript()}
   ${renderEventsClientScript()}
+  ${renderHistoryClientScript()}
+  ${renderOverlayClientScript()}
   ${extraScript}
   restoreStateFromHash();
   initLiveWatchStream();
   render();
 })();
+} catch (err) {
+  const appEl = document.getElementById("app");
+  if (appEl) {
+    appEl.innerHTML = '<div class="boot-state boot-error" role="alert"><strong>RepoSpec Studio could not start.</strong><p></p></div>';
+    const detail = appEl.querySelector("p");
+    if (detail) detail.textContent = (err && err.message ? err.message : String(err)) + " Re-run repospec generate, or open the browser console for details.";
+  }
+  throw err;
+}
 </script>
 </body>
 </html>`;

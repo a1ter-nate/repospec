@@ -160,8 +160,8 @@ export function renderSurfacesDataClientScript(): string {
           const isSel = selEntity && selEntity.id === e.id;
           const domSet = new Set(e.domains);
           const dots = domains.map((d) => {
-            if (!domSet.has(d)) return '<span class="surf-dot-off" title="' + esc(d) + '"></span>';
-            return '<span class="' + (e.noContract ? "surf-dot-warn" : "surf-dot-on") + '" title="' + esc(d) + '"></span>';
+            if (!domSet.has(d)) return statusMark("surf-dot-off", "Not used in " + d);
+            return statusMark(e.noContract ? "surf-dot-warn" : "surf-dot-on", (e.noContract ? "Used without a contract in " : "Used in ") + d);
           }).join("");
           const sub = [
             e.domains.length > 0 ? e.domains.length + " domain" + (e.domains.length === 1 ? "" : "s") : "no domain",
@@ -183,7 +183,7 @@ export function renderSurfacesDataClientScript(): string {
         const domSet = new Set(e.domains);
         const isSel = selEntity && selEntity.id === e.id;
         const barPct = e.totalRefs > 0 ? Math.max(2, Math.min(100, (e.totalRefs / maxRefs) * 100)) : 0;
-        const cells = domains.map((d) => !domSet.has(d) ? '<td class="surf-mx-cell"><span class="surf-dot-off"></span></td>' : '<td class="surf-mx-cell" title="' + esc(e.entity + " in " + d) + '"><span class="' + (e.noContract ? "surf-dot-warn" : "surf-dot-on") + '"></span></td>').join("");
+        const cells = domains.map((d) => !domSet.has(d) ? '<td class="surf-mx-cell">' + statusMark("surf-dot-off", e.entity + " not used in " + d) + "</td>" : '<td class="surf-mx-cell">' + statusMark(e.noContract ? "surf-dot-warn" : "surf-dot-on", e.entity + (e.noContract ? " used without a contract in " : " used in ") + d) + "</td>").join("");
         return '<tr class="surf-mx-row' + (isSel ? " is-sel" : "") + '" data-surf-select-row="' + esc(e.id) + '" aria-selected="' + (isSel ? "true" : "false") + '"><td class="surf-mx-name mono">' + esc(e.entity) + '</td><td class="surf-mx-ref"><span class="surf-bar-track sm"><span class="' + (e.noContract ? "surf-bar-warn" : "surf-bar-base") + '" style="width:' + barPct.toFixed(1) + '%"></span></span><span class="surf-mx-n mono">' + e.totalRefs + "</span></td>" + cells + "</tr>";
       }).join("");
       leftHtml = '<table class="surf-mx-tbl"><thead><tr><th class="surf-mx-name">Collection</th><th class="surf-mx-ref">Refs</th>' + domHeadCells + "</tr></thead><tbody>" + matrixRows + "</tbody></table>";
@@ -278,9 +278,9 @@ export function renderSurfacesDataClientScript(): string {
     const shownVars = state.surfTailOpen ? [...normalVars, ...builtinVars] : normalVars;
 
     const dotCell = (present, isWarnHole, isSecretSq) => {
-      if (!present) return '<td class="surf-cfg-c"><span class="surf-dot-off"></span></td>';
-      if (isSecretSq) return '<td class="surf-cfg-c" title="Bound as IaC secret"><span class="surf-sq-sec"></span></td>';
-      return '<td class="surf-cfg-c"><span class="' + (isWarnHole ? "surf-dot-warn" : "surf-dot-on") + '"></span></td>';
+      if (!present) return '<td class="surf-cfg-c">' + statusMark("surf-dot-off", "Not set here") + "</td>";
+      if (isSecretSq) return '<td class="surf-cfg-c">' + statusMark("surf-sq-sec", "Bound as IaC secret") + "</td>";
+      return '<td class="surf-cfg-c">' + statusMark(isWarnHole ? "surf-dot-warn" : "surf-dot-on", isWarnHole ? "Read in code but not declared anywhere (drift)" : "Present") + "</td>";
     };
     const cfgRows = shownVars.map((v) => {
       const clickAttr = v.hasSource ? ' data-open-file="' + esc(v.sampleFile) + '" data-open-file-line="1" title="Open ' + esc(v.sampleFile) + '"' : "";

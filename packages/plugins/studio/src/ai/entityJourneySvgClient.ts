@@ -136,7 +136,7 @@ export function renderEntityJourneySvgScript(): string {
     const stageHead =
       '<div class="fx-stage-head">' +
       '<div class="fx-head-l">' + backMapBtn + subNav +
-      '<span class="hud-sep"></span><span class="crumb-cur">' + esc(j ? j.label : "None") + "</span>" +
+      '<span class="hud-sep" aria-hidden="true"></span><span class="crumb-cur">' + esc(j ? j.label : "None") + "</span>" +
       (j ? '<span class="mono muted" style="font-size:12px">' + j.totalWriteEps + " write · " + j.totalReadEps + " read · " + j.ownSvcCount + " owner / " + j.bypassSvcCount + " outside svcs</span>" : "") +
       "</div>" +
       '<div class="fx-head-r">' + modeBtns + zoomBtns + dockToggleBtn + navStepBtns + guideBtn + "</div>" +
@@ -144,9 +144,9 @@ export function renderEntityJourneySvgScript(): string {
     const legendStrip =
       '<div class="fx-legend-strip">' +
       '<span class="fx-legend-chip">Write Routes → Controllers → Services → Model → Services → Controllers → Read Routes</span>' +
-      '<span class="fx-legend-chip"><span class="fr-dot" style="background:var(--ok)"></span>Own entity service</span>' +
-      '<span class="fx-legend-chip"><span class="fr-dot is-warn"></span>Outside-domain service touching DAO directly</span>' +
-      '<span class="fx-legend-chip"><span class="fr-dot is-err"></span>Controller skips service</span>' +
+      '<span class="fx-legend-chip"><span class="fr-dot" aria-hidden="true" style="background:var(--ok)"></span>Own entity service</span>' +
+      '<span class="fx-legend-chip">' + decorMark("fr-dot is-warn") + 'Outside-domain service touching DAO directly</span>' +
+      '<span class="fx-legend-chip">' + decorMark("fr-dot is-err") + 'Controller skips service</span>' +
       "</div>";
     if (!j) return { stageHead, legendStrip, stageBody: '<div class="fx-empty">No domain entity journeys extracted for this repository.</div>', ctxTitle: "Entity Journey", ctxAction: "", ctxHtml: "", codeHtml: "" };
 

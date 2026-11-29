@@ -173,7 +173,7 @@ export function renderFlowsRailScript(): string {
         const hdr =
           '<button class="fr-group-h" data-flow-group="' + esc(gk) + '">' +
           '<span class="fr-group-l"><span>' + (isClosed ? "▸" : "▾") + '</span><span>' + esc(gName) + "</span></span>" +
-          '<span class="fr-group-r">' + (hasErr ? '<span class="fr-dot is-err" title="Error-severity DDIA hazard"></span>' : "") + "<span>" + items.length + "</span></span>" +
+          '<span class="fr-group-r">' + (hasErr ? statusMark("fr-dot is-err", "Error-severity DDIA hazard") : "") + "<span>" + items.length + "</span></span>" +
           "</button>";
         if (isClosed) return hdr;
         return hdr + items.map((w) => {
@@ -208,7 +208,7 @@ export function renderFlowsRailScript(): string {
         const hdr =
           '<button class="fr-group-h" data-flow-group="' + esc(sec.key) + '">' +
           '<span class="fr-group-l"><span>' + (isClosed ? "▸" : "▾") + '</span><span>' + esc(sec.label) + "</span></span>" +
-          '<span class="fr-group-r">' + (sec.warn ? '<span class="fr-dot is-warn"></span>' : "") + "<span>" + sec.items.length + "</span></span>" +
+          '<span class="fr-group-r">' + (sec.warn ? statusMark("fr-dot is-warn", "Entities written by more than one service") : "") + "<span>" + sec.items.length + "</span></span>" +
           "</button>";
         if (isClosed) return hdr;
         return hdr + sec.items.map((h) => {
@@ -217,7 +217,7 @@ export function renderFlowsRailScript(): string {
             '<button class="fr-item" data-select-hub="' + esc(h.entity) + '" aria-selected="' + (h.entity === activeEntity ? "true" : "false") + '">' +
             '<span class="fr-glyph ' + (h.multiWriterCount > 0 ? "g-warn" : "g-http") + '">' + flowGlyphSvg("db") + "</span>" +
             '<span class="fr-main"><span class="fr-title mono">' + esc(h.entity) + '</span><span class="fr-sub">' + h.fieldCount + " fields" + (h.writerCount ? " · " + h.writerCount + "w" : "") + "</span></span>" +
-            '<span class="fr-meta"><span class="fr-bar' + (h.multiWriterCount > 0 ? " is-warn" : "") + '"><i style="width:' + pct + '%"></i></span>' + (h.multiWriterCount > 0 ? '<span class="fr-dot is-warn"></span>' : "") + "</span>" +
+            '<span class="fr-meta"><span class="fr-bar' + (h.multiWriterCount > 0 ? " is-warn" : "") + '"><i style="width:' + pct + '%"></i></span>' + (h.multiWriterCount > 0 ? statusMark("fr-dot is-warn", plural(h.multiWriterCount, "multi-writer field")) : "") + "</span>" +
             "</button>"
           );
         }).join("");
@@ -282,7 +282,7 @@ export function renderFlowsRailScript(): string {
           '<button class="fr-item" data-async-idx="' + idx + '" aria-selected="' + (idx === selIdx ? "true" : "false") + '">' +
           '<span class="fr-glyph ' + (isCron ? "g-cron" : "g-trigger") + '">' + flowGlyphSvg(isCron ? "cron" : "queue") + "</span>" +
           '<span class="fr-main"><span class="fr-title mono">' + esc(ah.channel) + '</span><span class="fr-sub">' + esc(ah.producer?.fn || "producer") + "</span></span>" +
-          '<span class="fr-meta"><span class="fr-deliv">' + esc(ah.delivery || "async") + "</span>" + (!ah.consumer ? '<span class="fr-dot is-hollow"></span>' : "") + "</span>" +
+          '<span class="fr-meta"><span class="fr-deliv">' + esc(ah.delivery || "async") + "</span>" + (!ah.consumer ? statusMark("fr-dot is-hollow", "No consumer found for this channel") : "") + "</span>" +
           "</button>"
         );
       }).join("");
@@ -299,7 +299,7 @@ export function renderFlowsRailScript(): string {
       chipsHtml =
         '<div class="fr-chips">' +
         '<button class="fr-chip' + (chip === "all" ? " active" : "") + '" data-flow-chip="all">All <span class="fr-chip-n">' + fl.workFlows.length + "</span></button>" +
-        (errN > 0 ? '<button class="fr-chip is-err' + (chip === "err" ? " active" : "") + '" data-flow-chip="err"><span class="fr-dot is-err"></span>Err <span class="fr-chip-n">' + errN + "</span></button>" : "") +
+        (errN > 0 ? '<button class="fr-chip is-err' + (chip === "err" ? " active" : "") + '" data-flow-chip="err">' + decorMark("fr-dot is-err") + 'Err <span class="fr-chip-n">' + errN + "</span></button>" : "") +
         (httpN > 0 ? '<button class="fr-chip' + (chip === "http" ? " active" : "") + '" data-flow-chip="http">HTTP <span class="fr-chip-n">' + httpN + "</span></button>" : "") +
         (intN > 0 ? '<button class="fr-chip' + (chip === "int" ? " active" : "") + '" data-flow-chip="int">Int <span class="fr-chip-n">' + intN + "</span></button>" : "") +
         "</div>";
@@ -308,12 +308,12 @@ export function renderFlowsRailScript(): string {
       chipsHtml =
         '<div class="fr-chips">' +
         '<button class="fr-chip' + (chip === "all" ? " active" : "") + '" data-flow-chip="all">All <span class="fr-chip-n">' + fl.dataHubs.length + "</span></button>" +
-        (mwN > 0 ? '<button class="fr-chip' + (chip === "mw" ? " active" : "") + '" data-flow-chip="mw"><span class="fr-dot is-warn"></span>Multi-writer <span class="fr-chip-n">' + mwN + "</span></button>" : "") +
+        (mwN > 0 ? '<button class="fr-chip' + (chip === "mw" ? " active" : "") + '" data-flow-chip="mw">' + decorMark("fr-dot is-warn") + 'Multi-writer <span class="fr-chip-n">' + mwN + "</span></button>" : "") +
         "</div>";
     } else if (sub === "journeys") {
       const js = buildEntityJourneys();
       const bpN = js.filter((j) => j.bypassSvcCount > 0 || j.layerSkips.length > 0).length;
-      chipsHtml = '<div class="fr-chips"><button class="fr-chip' + (chip === "all" ? " active" : "") + '" data-flow-chip="all">All <span class="fr-chip-n">' + js.length + "</span></button>" + (bpN > 0 ? '<button class="fr-chip' + (chip === "bypass" ? " active" : "") + '" data-flow-chip="bypass"><span class="fr-dot is-warn"></span>Has bypasses <span class="fr-chip-n">' + bpN + "</span></button>" : "") + "</div>";
+      chipsHtml = '<div class="fr-chips"><button class="fr-chip' + (chip === "all" ? " active" : "") + '" data-flow-chip="all">All <span class="fr-chip-n">' + js.length + "</span></button>" + (bpN > 0 ? '<button class="fr-chip' + (chip === "bypass" ? " active" : "") + '" data-flow-chip="bypass">' + decorMark("fr-dot is-warn") + 'Has bypasses <span class="fr-chip-n">' + bpN + "</span></button>" : "") + "</div>";
     }
     const placeholders = { journeys: "Filter models…", workflows: "Filter flows or files…", hubs: "Filter entities…", machines: "Filter statecharts…", async: "Filter channels…" };
     return (
