@@ -10,7 +10,7 @@
       "required": true
     },
     "R1": {
-      "command": "bun run typecheck && bun src/cli.ts check .",
+      "command": "bun tools/verify-architecture.ts",
       "required": true
     },
     "R2": {
@@ -50,7 +50,7 @@
       "required": true
     },
     "R8": {
-      "command": "bun tools/synthetic-check.ts",
+      "command": "bun tools/verify-synthetic.ts",
       "required": true
     }
   }

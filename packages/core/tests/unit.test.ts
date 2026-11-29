@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createPluginHost, createState, diffSpecs, mergeFragments } from "@repospec/core";
+import { createPluginHost, createState, diffSpecs, mergeFragments, State } from "@repospec/core";
+import { Effect } from "effect";
 
 describe("@repospec/core unit invariants (R2)", () => {
   test("State.create tracks revisions, replays cleanly, and PluginHost boots all 16 built-ins", async () => {
@@ -44,5 +45,33 @@ describe("@repospec/core unit invariants (R2)", () => {
     } finally {
       await host.dispose();
     }
+  });
+
+  test("batched changes notify once after the batch, and shutdown silences the state", async () => {
+    const seen: string[][] = [];
+    const st = createState<string[], { push: (v: string) => void }>({
+      name: "core.unit.batched",
+      initial: () => [],
+      editor: (draft) => ({ push: (v) => { draft.push(v); } }),
+      notify: (state) => { seen.push([...state]); },
+    });
+    State.batchSync(() => {
+      st.transform((e) => e.push("a"));
+      State.batchSync(() => st.transform((e) => e.push("b")));
+      expect(seen).toEqual([]);
+    });
+    expect(seen).toEqual([["a", "b"]]);
+
+    const closing: string[][] = [];
+    const closingState = createState<string[], { push: (v: string) => void }>({
+      name: "core.unit.closing",
+      initial: () => [],
+      editor: (draft) => ({ push: (v) => { draft.push(v); } }),
+      notify: (state) => { closing.push([...state]); },
+    });
+    await Effect.runPromise(Effect.scoped(State.shutdown(closingState.transformEffect((e) => e.push("late")))));
+    closingState.reload();
+    expect(closing).toEqual([]);
+    expect(closingState.get()).toEqual([]);
   });
 });

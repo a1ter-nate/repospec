@@ -5,8 +5,10 @@ import {
   diffFactSets,
   fromPromise,
   inferNodeRole,
+  isNonDomainBucket,
   isSecretEnvName,
   Plugin,
+  resolveFeatureOrLayerPath,
   resolveLayerSemantics,
 } from "@repospec/plugin";
 
@@ -57,5 +59,26 @@ describe("@repospec/plugin SDK unit invariants (R2)", () => {
     ["domain_area", {}, "domain"],
   ] as const)("inferNodeRole(%s, %o) is %s", (kind, meta, expected) => {
     expect(inferNodeRole(kind, meta)).toBe(expected);
+  });
+
+  test.each([
+    ["", true],
+    ["(group)", true],
+    ["[id]", true],
+    ["_internal", true],
+    ["orders", false],
+  ] as const)("isNonDomainBucket(%p) is %p", (token, expected) => {
+    expect(isNonDomainBucket(token)).toBe(expected);
+  });
+
+  test.each([
+    ["src/features/orders/data.seed.ts", ".", "support"],
+    ["features/orders/data.seed.ts", ".", "ops_script"],
+    ["src/features/orders/seed/x.ts", ".", "support"],
+    ["features/orders/seed/x.ts", ".", "ops_script"],
+    ["src/seed/orders/x.ts", ".", "support"],
+    ["seed/orders/x.ts", ".", "ops_script"],
+  ] as const)("ops-script layers inside a runtime source root read as support: %s", (relFile, unitDir, expected) => {
+    expect(resolveFeatureOrLayerPath(relFile, unitDir).canonicalLayer).toBe(expected);
   });
 });
