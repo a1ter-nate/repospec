@@ -65,17 +65,24 @@ RepoSpec replaces stale architectural prose with one compiled, queryable **Index
 
 ## 30-Second Quick Start
 
-Requires [Bun](https://bun.sh) `>= 1.2.0`.
+Requires [Bun](https://bun.sh) `>= 1.2.0` (check with `bun --version`). Replace `/path/to/repo` with the repository you want to map. Every `repospec` command in this README runs verbatim in CI against a synthetic repository ([readme-commands.test.ts](tests/cli/readme-commands.test.ts)), and each one works unchanged in bash, zsh, and PowerShell.
 
 ```bash
-# Run directly from npm via bunx (or install globally with: bun add -g repospec)
-bunx repospec generate /path/to/repo --out ./out/my-repo --mode artifact --timeline 8
-bunx repospec serve ./out/my-repo --port 4173 --watch /path/to/repo
-bunx repospec diff-view /path/to/repo HEAD~1..HEAD --out ./out/my-repo-diff
-bunx repospec timeline /path/to/repo --commits 12 --out ./out/my-repo-timeline
-bunx repospec aggregate ./out/web-app ./out/orders-svc ./out/billing-svc --name "platform-mesh" --out ./out/distributed-system
+# 1. Index a repository: writes repospec.json, repospec.sqlite, and the repospec.html Studio into ./out/my-repo
+bunx repospec generate /path/to/repo --out ./out/my-repo
 
-# Or develop from a local clone
+# 2. Open the Studio at http://localhost:4173 (press Ctrl+C to stop)
+bunx repospec serve ./out/my-repo --port 4173
+
+# 3. Gate CI on architectural invariants (exits 1 when an invariant fails)
+bunx repospec check /path/to/repo
+```
+
+Stuck? `bunx repospec help <command>` lists every flag with copy-pasteable examples, and typos get a "Did you mean …?" suggestion. Usage mistakes exit `2` with an `Error:` line and a `Hint:` that names the next command to run. Set `REPOSPEC_DEBUG=1` to see stack traces for unexpected failures.
+
+To develop RepoSpec itself:
+
+```bash
 git clone https://github.com/a1ter-nate/repospec.git
 cd repospec
 bun install
@@ -84,32 +91,43 @@ bun run check
 
 ### Core CLI Workflows
 
+Commands that take `--db` or a database path accept either the `repospec.sqlite` file or the `--out` folder that contains it.
+
 ```bash
+# Live Studio that rebuilds whenever files in the repository change
+bunx repospec serve ./out/my-repo --watch /path/to/repo
+
+# What did recent commits change architecturally? (needs git history)
+bunx repospec diff-view /path/to/repo HEAD~1..HEAD --out ./out/my-repo-diff
+bunx repospec timeline /path/to/repo --commits 12 --out ./out/my-repo-timeline
+bunx repospec generate /path/to/repo --out ./out/my-repo --timeline 8
+
 # File or unit Passport (layer axis/rank, blast radius, direct tests, entities, FK cascades, scoped rules)
-bunx repospec explain apps/api/src/client/payments.ts --db ./out/my-repo/repospec.sqlite
+bunx repospec explain src/services/orderService.ts --db ./out/my-repo
 
 # PR architecture impact brief from a git diff range
-bunx repospec impact HEAD~5..HEAD --db ./out/my-repo/repospec.sqlite --repo /path/to/repo --format github
+bunx repospec impact HEAD~1..HEAD --db ./out/my-repo --repo /path/to/repo --format github
 
 # Precedent & prohibition check before adding new code (refuses when ungrounded)
-bunx repospec precedents --path src/Domain/NewService.cs --db ./out/my-repo/repospec.sqlite
+bunx repospec precedents --path src/services/paymentService.ts --db ./out/my-repo
 
 # Named or ad-hoc SQL queries against the indexed graph
-bunx repospec query ./out/my-repo/repospec.sqlite --named modules
-bunx repospec query ./out/my-repo/repospec.sqlite --named tangles
-bunx repospec query ./out/my-repo/repospec.sqlite --named violations
-bunx repospec query ./out/my-repo/repospec.sqlite --named http_endpoints
-bunx repospec query ./out/my-repo/repospec.sqlite --named fk_cascades
+bunx repospec query ./out/my-repo --named modules
+bunx repospec query ./out/my-repo --named tangles
+bunx repospec query ./out/my-repo --named violations
+bunx repospec query ./out/my-repo --named http_endpoints
+bunx repospec query ./out/my-repo --named fk_cascades
+bunx repospec query ./out/my-repo "select file, layer from files limit 5"
 
 # CI drift & invariant gate (exits non-zero on failing invariants, error diagnostics, or digest drift)
 bunx repospec check /path/to/repo --spec ./out/my-repo/repospec.json
 
-# Validate an existing spec or structurally diff two commits
+# Kernel-only scan (IR + SQLite + custom facts, zero HTML UI), then validate or structurally diff specs
+bunx repospec scan /path/to/repo --out ./out/my-repo-scan
 bunx repospec validate ./out/my-repo/repospec.json
-bunx repospec diff ./out/base/repospec.json ./out/head/repospec.json
+bunx repospec diff ./out/my-repo-scan/repospec.json ./out/my-repo/repospec.json
 
-# Kernel-only scan (IR + SQLite + custom facts, zero HTML UI) & custom fact queries/diffs
-bunx repospec scan /path/to/repo --out ./out/my-repo
+# Custom fact queries and diffs
 bunx repospec facts ./out/my-repo/repospec.sqlite --kind feature_flag
 bunx repospec facts /path/to/repo --diff HEAD~1..HEAD
 
@@ -118,6 +136,14 @@ bunx repospec show-me /path/to/repo HEAD~1..HEAD --out ./out/show-me --format bo
 
 # Eject editable jellyware overrides or custom extractors into .repospec/
 bunx repospec eject all /path/to/repo
+```
+
+### Several Repositories
+
+```bash
+bunx repospec generate /path/to/web-app --out ./out/web-app
+bunx repospec generate /path/to/orders-svc --out ./out/orders-svc
+bunx repospec aggregate ./out/web-app ./out/orders-svc --name platform-mesh --out ./out/distributed-system
 ```
 
 ---
